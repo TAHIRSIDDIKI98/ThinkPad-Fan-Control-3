@@ -1,0 +1,5 @@
+{
+  "name": "TPFanCtrl3 — ThinkPad Fan Control & Thermal Console",
+  "description": "Web simulation and INI curve tuning console for TPFanCtrl3 (2020–2026 ThinkPad Dual-Fan Curves, Spectrum Sensor Heatmap, Model Catalog, INI Validator, and Virtual EC Thermal Simulator).",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #07080d;
+    color: #f1f5f9;
+    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono {
+    font-family: "Consolas", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  }
+}
+
+.chamfer-panel {
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    0 100%,
+    0 10px
+  );
+}
+
+.chamfer-btn {
+  clip-path: polygon(
+    5px 0,
+    100% 0,
+    100% calc(100% - 5px),
+    calc(100% - 5px) 100%,
+    0 100%,
+    0 5px
+  );
+}
+
+.cyber-grid-bg {
+  background-image: linear-gradient(to right, #111824 1px, transparent 1px);
+  background-size: 48px 100%;
+}
+
+@keyframes thermal-glitch-burst {
+  0%,
+  82%,
+  100% {
+    transform: translate(0, 0);
+    filter: none;
+  }
+  84% {
+    transform: translate(-2px, 1px);
+    filter: drop-shadow(3px 0 0 rgba(255, 42, 60, 0.7)) drop-shadow(-3px 0 0 rgba(0, 240, 255, 0.7));
+  }
+  87% {
+    transform: translate(2px, -1px);
+    filter: drop-shadow(-2px 0 0 rgba(255, 42, 60, 0.85)) drop-shadow(2px 0 0 rgba(0, 240, 255, 0.85));
+  }
+  90% {
+    transform: translate(-1px, 0);
+    filter: none;
+  }
+  92% {
+    transform: translate(1px, 1px);
+    filter: drop-shadow(2px 0 0 rgba(255, 42, 60, 0.6));
+  }
+}
+
+.glitch-active {
+  animation: thermal-glitch-burst 2.4s infinite;
+}
+
+@keyframes emergency-flicker {
+  0%,
+  100% {
+    box-shadow: 0 0 28px rgba(255, 42, 60, 0.45), inset 0 0 18px rgba(255, 42, 60, 0.15);
+    border-color: rgba(255, 42, 60, 0.95);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(255, 42, 60, 0.2), inset 0 0 8px rgba(255, 42, 60, 0.08);
+    border-color: rgba(255, 42, 60, 0.55);
+  }
+}
+
+.emergency-card-flicker {
+  animation: emergency-flicker 0.35s infinite;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0d14;
+}
+::-webkit-scrollbar-thumb {
+  background: #1f2b3d;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #00f0ff;
+}
