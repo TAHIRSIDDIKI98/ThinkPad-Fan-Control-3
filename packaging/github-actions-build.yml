@@ -1,0 +1,158 @@
+name: Build & Release TPFanCtrl3
+
+on:
+  push:
+    branches: [main]
+    tags: ["3.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-x64:
+    name: Build & Test (Windows x64 /MT C++26)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake (x64-release)
+        run: cmake --preset x64-release
+
+      - name: Build Release (x64)
+        run: cmake --build --preset x64-release --config Release
+
+      - name: Run Unit Tests (ctest)
+        run: ctest --test-dir build/x64 -C Release --output-on-failure
+
+      - name: Verify Static CRT (/MT) and Dynamic Shader Load Gate
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio" -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue |
+                     Where-Object { $_.FullName -match "Hostx64\\x64" } |
+                     Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $deps = & $dumpbin /dependents build\x64\Release\TPFanCtrl3.exe | Out-String
+          Write-Host $deps
+          foreach ($dll in @("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll", "ucrtbase.dll", "d3dcompiler_47.dll")) {
+            if ($deps -match [regex]::Escape($dll)) {
+              throw "Binary dependency gate FAILED: found forbidden DLL $dll"
+            }
+          }
+
+      - name: Build Package & Inno Setup Installer (x64)
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF -match '^refs/tags/(.+)$') { $Matches[1] } else { "3.1.0" }
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & powershell -ExecutionPolicy Bypass -File .\packaging\Build-ReleaseCandidate.ps1 -Version $ver -Arch x64 -SkipTests
+          New-Item -ItemType Directory -Path "dist\release-x64" -Force | Out-Null
+          Copy-Item "build\x64\Release\TPFanCtrl3.exe" "dist\release-x64\TPFanCtrl3.exe"
+          Copy-Item "dist\TPFanCtrl3-v$ver-win-x64.zip" "dist\release-x64\TPFanCtrl3-v$ver-win-x64.zip"
+          if (Test-Path "dist\TPFanCtrl3-$ver-setup.exe") {
+            Copy-Item "dist\TPFanCtrl3-$ver-setup.exe" "dist\release-x64\TPFanCtrl3-$ver-setup.exe"
+          } elseif (Test-Path $iscc) {
+            & $iscc "/DVersion=$ver" "/DArch=x64" "/DSourceExe=..\build\x64\Release\TPFanCtrl3.exe" "/Odist\release-x64" "packaging\TPFanCtrl3.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup x64 failed ($LASTEXITCODE)" }
+          }
+
+      - name: Upload x64 Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpfanctrl3-x64
+          path: dist/release-x64/*
+
+  build-arm64:
+    name: Build (Windows ARM64 /MT C++26)
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake (arm64-release)
+        run: cmake --preset arm64-release
+
+      - name: Build Release (ARM64)
+        run: cmake --build --preset arm64-release --config Release
+
+      - name: Verify Static CRT (/MT) Gate (ARM64)
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio" -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue |
+                     Select-Object -First 1 -ExpandProperty FullName
+          if ($dumpbin) {
+            $deps = & $dumpbin /dependents build\arm64\Release\TPFanCtrl3.exe | Out-String
+            Write-Host $deps
+            foreach ($dll in @("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll", "ucrtbase.dll", "d3dcompiler_47.dll")) {
+              if ($deps -match [regex]::Escape($dll)) {
+                throw "ARM64 dependency gate FAILED: found forbidden DLL $dll"
+              }
+            }
+          }
+
+      - name: Package ARM64 Artifacts
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF -match '^refs/tags/(.+)$') { $Matches[1] } else { "3.1.0" }
+          & powershell -ExecutionPolicy Bypass -File .\packaging\Build-ReleaseCandidate.ps1 -Version $ver -Arch ARM64 -SkipTests
+          New-Item -ItemType Directory -Path "dist\release-arm64" -Force | Out-Null
+          Copy-Item "build\arm64\Release\TPFanCtrl3.exe" "dist\release-arm64\TPFanCtrl3-arm64.exe"
+          Copy-Item "dist\TPFanCtrl3-v$ver-win-arm64.zip" "dist\release-arm64\TPFanCtrl3-v$ver-win-arm64.zip"
+          if (Test-Path "dist\TPFanCtrl3-$ver-setup-arm64.exe") {
+            Copy-Item "dist\TPFanCtrl3-$ver-setup-arm64.exe" "dist\release-arm64\TPFanCtrl3-$ver-setup-arm64.exe"
+          }
+
+      - name: Upload ARM64 Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpfanctrl3-arm64
+          path: dist/release-arm64/*
+
+  release:
+    name: Assemble Release & Checksums
+    needs: [build-x64, build-arm64]
+    if: startsWith(github.ref, 'refs/tags/3.')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten Release Assets & Check SignPath Hook
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "release-out" -Force | Out-Null
+          Get-ChildItem -Path "release-assets" -Recurse -File | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path "release-out" $_.Name) -Force
+          }
+          if ("${{ vars.SIGNPATH_ORGANIZATION_ID }}" -and "${{ secrets.SIGNPATH_API_TOKEN }}") {
+            Write-Host "SignPath secrets configured; ready for SignPath Foundation submission."
+          } else {
+            Write-Host "No SignPath secrets configured; publishing unsigned verified CI artifacts + SHA256SUMS.txt."
+          }
+          $hashes = Get-ChildItem "release-out" -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $hashes | Set-Content -Path "release-out\SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "release-out\SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          draft: false
+          prerelease: false
+          files: release-out/*

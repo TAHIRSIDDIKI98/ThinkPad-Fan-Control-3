@@ -71,33 +71,33 @@ const RadialTachometer: React.FC<RadialGaugeProps> = ({
   const strokeColor = disabled ? '#334155' : isRedline ? '#FF2A3C' : '#00F0FF';
 
   const peakRad = ((peakAngle - 90) * Math.PI) / 180;
-  const pX1 = 80 + 46 * Math.cos(peakRad);
-  const pY1 = 76 + 46 * Math.sin(peakRad);
-  const pX2 = 80 + 57 * Math.cos(peakRad);
-  const pY2 = 76 + 57 * Math.sin(peakRad);
+  const pX1 = 80 + 42 * Math.cos(peakRad);
+  const pY1 = 68 + 42 * Math.sin(peakRad);
+  const pX2 = 80 + 53 * Math.cos(peakRad);
+  const pY2 = 68 + 53 * Math.sin(peakRad);
 
   return (
-    <div className="flex flex-col items-center rounded border border-[#192334] bg-[#0B1019] p-2.5">
-      <div className="flex w-full items-center justify-between text-[11px] font-mono text-[#94A3B8]">
-        <span>{label}</span>
-        <span className={ctrlByte === 64 ? 'text-[#FF5E6C] font-semibold' : 'text-[#CBD5E1]'}>
+    <div className="min-w-0 flex flex-col items-center rounded border border-[#192334] bg-[#0B1019] p-2">
+      <div className="flex w-full items-center justify-between gap-1 text-[10px] sm:text-[11px] font-mono text-[#94A3B8] min-w-0">
+        <span className="truncate">{label}</span>
+        <span className={`shrink-0 ${ctrlByte === 64 ? 'text-[#FF5E6C] font-semibold' : 'text-[#CBD5E1]'}`}>
           {disabled ? 'N/A' : formatFanStopLabel(ctrlByte)}
         </span>
       </div>
-      <svg viewBox="0 0 160 132" className="w-full max-w-[162px] overflow-visible">
+      <svg viewBox="0 0 160 116" className="w-full max-w-[152px] overflow-visible">
         <path
-          d={describeArc(80, 76, 52, startAngle, startAngle + sweep)}
+          d={describeArc(80, 68, 48, startAngle, startAngle + sweep)}
           fill="none"
           stroke="#182232"
-          strokeWidth="9"
+          strokeWidth="8.5"
           strokeLinecap="round"
         />
         {!disabled && ratio > 0.005 && (
           <path
-            d={describeArc(80, 76, 52, startAngle, activeEnd)}
+            d={describeArc(80, 68, 48, startAngle, activeEnd)}
             fill="none"
             stroke={strokeColor}
-            strokeWidth="9"
+            strokeWidth="8.5"
             strokeLinecap="round"
           />
         )}
@@ -114,16 +114,16 @@ const RadialTachometer: React.FC<RadialGaugeProps> = ({
         )}
         <text
           x="80"
-          y="75"
+          y="68"
           textAnchor="middle"
-          className="fill-[#F8FAFC] font-mono text-[20px] font-bold"
+          className="fill-[#F8FAFC] font-mono text-[19px] font-bold"
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {disabled ? '—' : Math.round(rpm)}
         </text>
         <text
           x="80"
-          y="92"
+          y="84"
           textAnchor="middle"
           className="fill-[#64748B] font-mono text-[10px]"
         >
@@ -145,31 +145,38 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
   onAdjustOffset,
   onToggleIgnoreSensor,
 }) => {
-  const [dispRpm1, setDispRpm1] = useState(snapshot.fan1Rpm);
-  const [dispRpm2, setDispRpm2] = useState(snapshot.fan2Rpm);
+  const [dispRpm, setDispRpm] = useState({ r1: snapshot.fan1Rpm, r2: snapshot.fan2Rpm });
   const targetRef = useRef({ r1: snapshot.fan1Rpm, r2: snapshot.fan2Rpm });
 
   useEffect(() => {
     targetRef.current = { r1: snapshot.fan1Rpm, r2: snapshot.fan2Rpm };
-  }, [snapshot.fan1Rpm, snapshot.fan2Rpm]);
 
-  // Smooth 60fps needle easing matching MiniHud/ModernConsoleWindow
-  useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setDispRpm({ r1: snapshot.fan1Rpm, r2: snapshot.fan2Rpm });
+      return;
+    }
+
     let raf = 0;
     const step = () => {
-      setDispRpm1((prev) => {
-        const diff = targetRef.current.r1 - prev;
-        return Math.abs(diff) < 8 ? targetRef.current.r1 : prev + diff * 0.22;
+      let needsNext = false;
+      setDispRpm((prev) => {
+        const d1 = targetRef.current.r1 - prev.r1;
+        const d2 = targetRef.current.r2 - prev.r2;
+        const nextR1 = Math.abs(d1) < 6 ? targetRef.current.r1 : prev.r1 + d1 * 0.28;
+        const nextR2 = Math.abs(d2) < 6 ? targetRef.current.r2 : prev.r2 + d2 * 0.28;
+        if (nextR1 !== targetRef.current.r1 || nextR2 !== targetRef.current.r2) {
+          needsNext = true;
+        }
+        if (nextR1 === prev.r1 && nextR2 === prev.r2) return prev;
+        return { r1: nextR1, r2: nextR2 };
       });
-      setDispRpm2((prev) => {
-        const diff = targetRef.current.r2 - prev;
-        return Math.abs(diff) < 8 ? targetRef.current.r2 : prev + diff * 0.22;
-      });
-      raf = requestAnimationFrame(step);
+      if (needsNext) {
+        raf = requestAnimationFrame(step);
+      }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [snapshot.fan1Rpm, snapshot.fan2Rpm]);
 
   const fan1Idx = sliderIndexFromLevel(snapshot.manualSpeedFan1);
   const fan2Idx = sliderIndexFromLevel(snapshot.manualSpeedFan2);
@@ -180,28 +187,29 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
   const unitSuffix = config.fahrenheit ? '°F' : '°C';
 
   return (
-    <aside className="flex w-full flex-col gap-3 border-r border-[#1A2433] bg-[#080C12] p-3 lg:w-[404px] lg:shrink-0 lg:overflow-y-auto">
-      {/* Dual Radial Tachometers */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <RadialTachometer
-          label="FAN 1 · CPU"
-          rpm={dispRpm1}
-          peakRpm={snapshot.fan1PeakRpm}
-          maxSafeRpm={model.maxSafeRpm1}
-          ctrlByte={snapshot.fan1Ctrl}
-        />
-        <RadialTachometer
-          label="FAN 2 · GPU/AUX"
-          rpm={dispRpm2}
-          peakRpm={snapshot.fan2PeakRpm}
-          maxSafeRpm={model.maxSafeRpm2}
-          ctrlByte={snapshot.fan2Ctrl}
-          disabled={model.fanCount < 2}
-        />
-      </div>
+    <aside className="min-w-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 lg:grid-rows-[auto_minmax(0,1fr)] gap-2.5 border-b lg:border-b-0 lg:border-r border-[#1A2433] bg-[#080C12] p-2.5 sm:p-3 min-h-0">
+      {/* Left/Top Column on md+: Dual Radial Tachometers + Manual Stops */}
+      <div className="min-w-0 grid grid-cols-1 gap-2.5 content-start">
+        <div className="min-w-0 grid grid-cols-2 gap-2">
+          <RadialTachometer
+            label="FAN 1 · CPU"
+            rpm={dispRpm.r1}
+            peakRpm={snapshot.fan1PeakRpm}
+            maxSafeRpm={model.maxSafeRpm1}
+            ctrlByte={snapshot.fan1Ctrl}
+          />
+          <RadialTachometer
+            label="FAN 2 · GPU/AUX"
+            rpm={dispRpm.r2}
+            peakRpm={snapshot.fan2PeakRpm}
+            maxSafeRpm={model.maxSafeRpm2}
+            ctrlByte={snapshot.fan2Ctrl}
+            disabled={model.fanCount < 2}
+          />
+        </div>
 
-      {/* Discrete 10-Stop Manual Duty Deck */}
-      <section className="rounded border border-[#192334] bg-[#0B1019] p-3">
+        {/* Discrete 10-Stop Manual Duty Deck */}
+        <section className="min-w-0 rounded border border-[#192334] bg-[#0B1019] p-2.5">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-[#E2E8F0]">Manual EC Stops</span>
@@ -296,12 +304,13 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
           )}
         </div>
       </section>
+      </div>
 
       {/* Sensor Heatmap Matrix */}
-      <section className="flex flex-1 flex-col rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
+      <section className="min-w-0 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] rounded border border-[#192334] bg-[#0B1019] p-2.5 min-h-0">
+        <div className="mb-2 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] font-semibold tracking-wide text-[#CBD5E1] whitespace-nowrap">
+            <span className="truncate text-[11px] font-semibold tracking-wide text-[#CBD5E1]">
               HEATMAP · PEAK · OFFSET
             </span>
           </div>
@@ -316,6 +325,7 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={config.showAll}
               onClick={onToggleShowAll}
               className="rounded border border-[#243247] bg-[#0E1624] px-2 py-0.5 font-mono text-[11px] font-medium text-[#CBD5E1] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] transition-colors whitespace-nowrap cursor-pointer"
             >
@@ -324,7 +334,7 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
           </div>
         </div>
 
-        <div className="space-y-1.5 overflow-y-auto pr-0.5">
+        <div className="min-w-0 grid grid-cols-1 gap-1 content-start overflow-y-auto pr-0.5 min-h-0">
           {visibleSensors.map((s) => {
             const fillPct = s.active
               ? Math.max(0, Math.min(100, ((s.biasedTempC - 20) / 80) * 100))
@@ -350,7 +360,7 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
             return (
               <div
                 key={s.index}
-                className={`flex items-center gap-1.5 rounded px-1.5 py-1 text-xs transition-colors ${
+                className={`min-w-0 grid grid-cols-[2.15rem_minmax(28px,1fr)_0.65rem_2.15rem_2.25rem_auto] items-center gap-1.5 rounded px-1.5 py-1 text-xs transition-colors ${
                   s.ignored
                     ? 'bg-[#090D14] opacity-55'
                     : s.index === snapshot.iMaxTemp && s.active
@@ -362,13 +372,13 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
                   type="button"
                   onClick={() => onToggleIgnoreSensor(s.name)}
                   title={`Click to ${s.ignored ? 'include' : 'ignore'} sensor ${s.name} (0x${s.ecAddr.toString(16).toUpperCase()})`}
-                  className="w-9 text-left font-mono text-[11px] font-semibold text-[#E2E8F0] hover:text-[#00F0FF] shrink-0 cursor-pointer"
+                  className="text-left font-mono text-[11px] font-semibold text-[#E2E8F0] hover:text-[#00F0FF] cursor-pointer truncate"
                 >
                   {s.name}
                 </button>
 
                 {/* 5-stop spectrum heatmap bar + peak-hold tick */}
-                <div className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-[#131C2B]">
+                <div className="relative h-2.5 min-w-0 overflow-hidden rounded-sm bg-[#131C2B]">
                   <div
                     className="h-full transition-[width] duration-200"
                     style={{
@@ -386,17 +396,17 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
                 </div>
 
                 {/* Trend Arrow + Live Temp + Persistent Peak Readout */}
-                <span className={`w-2.5 text-center font-mono text-[10px] ${trendCls}`}>
+                <span className={`text-center font-mono text-[10px] ${trendCls}`}>
                   {trendChar}
                 </span>
                 <span
-                  className="w-10 text-right font-mono text-xs font-semibold tabular-nums"
+                  className="text-right font-mono text-xs font-semibold tabular-nums"
                   style={{ color: s.active ? barColor : '#64748B' }}
                 >
                   {dispTemp !== null ? `${dispTemp}°` : '--'}
                 </span>
                 <span
-                  className="w-10 text-right font-mono text-[11px] text-[#F59E0B] tabular-nums"
+                  className="text-right font-mono text-[11px] text-[#F59E0B] tabular-nums"
                   title="Session peak-hold temperature"
                 >
                   {dispPeak !== null ? `↑${dispPeak}°` : '—'}
@@ -413,9 +423,9 @@ export const LeftTelemetryDeck: React.FC<LeftTelemetryDeckProps> = ({
                     -
                   </button>
                   <span className="w-6 text-center text-[#CBD5E1] tabular-nums">
-                    {config.sensorOffsets[s.index].offs > 0
+                    {(config.sensorOffsets[s.index]?.offs ?? 0) > 0
                       ? `+${config.sensorOffsets[s.index].offs}`
-                      : config.sensorOffsets[s.index].offs}
+                      : (config.sensorOffsets[s.index]?.offs ?? 0)}
                     °
                   </span>
                   <button

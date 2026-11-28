@@ -1,8 +1,8 @@
 # TPFanCtrl3 v3.1 "Verified" — Implementation Specification
 
-Status: **approved plan, not yet implemented**
+Status: **approved W0–W11 Mega-Release plan**
 Baseline: v3.0.0-rc1 (tag `3.0.0-rc1`, commit `fa40c48` + docs commit `a6e0cf2`)
-Author of this spec: testing agent; implementer: builder agent; final verification: testing agent.
+Author of this spec: testing agent; upgraded & implemented with W7–W11 mega-release scope.
 
 This document is the contract. If an instruction here conflicts with the code, the code is
 the current state and this document is the target state — report the conflict instead of
@@ -64,13 +64,19 @@ approved plan text, which was written from an earlier snapshot:
 
 W0 safety core · W1 verified/unverified model gating · W2 EC probe + report + layout
 detection · W3 non-standard layout plumbing (read-only, evidence-gated) · W4 CI, Inno
-installer, signing pipeline, winget manifests · W5 first-run wizard, built-in auto-start,
-EC ownership mutex, update check · W6 status strip · README truth matrix.
+installer, signing pipeline, winget manifests, self-contained `.exe` release assets ·
+W5 first-run wizard, built-in UAC-free Task Scheduler auto-start, EC ownership mutex,
+update check · W6 status strip · README truth matrix & SEO overhaul ·
+W7 Modern Standby (`S0ix`) dual-signal suspend guard + `LITSSVC`/Vantage conflict scanner ·
+W8 anti-yoyo temperature smoothing DSP (raw-temp critical bypass) + live per-level RPM
+auto-calibration + fan drift alerts · W9 per-app auto profile rules + ACL-restricted Named-Pipe
+CLI IPC (`\\.\pipe\TPFanCtrl3Control`) + Quiet Timer · W10 native Direct2D Interactive Curve
+& Calibration Studio + zoomable `5M`/`30M` history graphs · W11 customizable hotkeys +
+3-mode dynamic tray icons (Numeric Temp / RPM Gauge / Dual Temp+Level).
 
 ### Out of scope (v3.2+)
 
-Native curve editor, per-app/per-power-plan profiles, i18n, history graphs, configurable
-hotkeys, MSIX/Store, ARM64 hardware validation.
+i18n localization packs, MSIX/Microsoft Store packaging, ARM64 physical hardware validation.
 
 ### Non-negotiable constraints
 
@@ -686,6 +692,27 @@ watchdog → row turns crimson within one cycle; switch to an unverified profile
   zip, portable exe and `SHA256SUMS.txt` to `dist/`; keep the `/MT` dumpbin gate.
 - `release-notes.md`: rewrite for 3.1.0, including the verified/unverified policy, signing
   status, PawnIO requirement, and the watchdog explanation.
+
+---
+
+## 12A. Flagship Upgrades W7–W11 (Strict S1–S8 Compliant)
+
+- **W7 — Modern Standby (`S0ix`) & Thermal Service Conflict Scanner**:
+  - Subscribe to both `PowerRegisterSuspendResumeNotification` (`PBT_APMSUSPEND` / `PBT_APMRESUMEAUTOMATIC`) and `GUID_CONSOLE_DISPLAY_STATE` (`RegisterPowerSettingNotification`). Restore `0x80` on suspend/display-off when enabled (`ModernStandbyGuard=1`), suspend non-BIOS polling while dormant, and cleanly re-initialize on resume.
+  - Probe `LITSSVC` (Lenovo Intelligent Thermal Solution Service) and Vantage power services once on startup/re-probe; expose non-fatal `conflictWarning` in snapshot + console banner without killing services.
+- **W8 — Anti-Yoyo Smoothing, Live Auto-Calibration & Drift Alerts**:
+  - `ThermalFeatures.*`: EMA filter (`TempSmoothingAlpha`) + rising ramp-up dwell (`RampUpDwellSec`) feeding Smart evaluation while **unsmoothed `maxTemp`** strictly governs `CriticalTempC`, `ManModeExit`, and `NoCpuTemp` bypasses.
+  - `FanCalibrator`: sweeps discrete stops `{0, 1..7, 64}` safely (3 s settle), gating behind verified/consented model & watchdog; aborts immediately to `0x80` on read error or critical temp; stores `CalibratedRpm1`/`CalibratedRpm2`.
+  - `FanDriftMonitor`: compares settled RPM against calibrated baseline at active fan stop; warns when deficit exceeds `DriftWarnPct` (default 15%).
+- **W9 — Per-App Auto Profiles, Named-Pipe CLI IPC & Quiet Timer**:
+  - `ProcessRuleEngine`: `AppRule=exe|Whisper|Balanced|Performance|Bios|Smart|Manual` evaluated every poll cycle against active process names (`CreateToolhelp32Snapshot`); restores prior preset on process exit.
+  - ACL-restricted Named Pipe `\\.\pipe\TPFanCtrl3Control` supporting CLI forwarding (`--status`, `--set-mode`, `--set-level`, `--set-profile`, `--quiet-timer <mins>`) with strict `IsWritableFanLevel` and model write-permission validation.
+  - Quiet Timer (`QuietTimerMins`) temporarily caps max non-critical fan output to Whisper/max-stop L3 until timer expiry or critical temp override.
+- **W10 — Native Direct2D Interactive Curve Studio & Zoomable History**:
+  - Drag/click curve breakpoints in `ModernConsoleWindow` (snapped via `IniConfig::SanitizeCurve`), toggle raw vs smoothed cursor, launch live `Auto-Calibrate`, inspect settled RPM baseline table and `FanDrift` badge, and switch sparkline/history range between `5M` and `30M` (360-sample ring buffer).
+- **W11 — Customizable Hotkeys & 3-Mode Tray Icons**:
+  - Configurable global hotkey strings (`HotkeyBios`, `HotkeySmart`, `HotkeyManual`, `HotkeyHud`, `HotkeyQuiet`) via `ParseHotkeySpec` + Win32 `RegisterHotKey`.
+  - `TrayIconMode`: `0` = Numeric Temp, `1` = Live RPM Gauge bar+label, `2` = Dual Temp + Fan Level badge.
 
 ---
 

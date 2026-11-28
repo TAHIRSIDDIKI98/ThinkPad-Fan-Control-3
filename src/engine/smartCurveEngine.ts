@@ -1,5 +1,5 @@
 import { formatFanStopLabel } from './ecMemoryMap';
-import { applyModelPreset } from './modelDatabase';
+import { switchThermalProfile } from './modelDatabase';
 import {
   FanMode,
   type AppConfig,
@@ -23,6 +23,55 @@ function formatHexByte(v: number): string {
   return `0x${(v & 0xff).toString(16).padStart(2, '0')}`;
 }
 
+export const TELEMETRY_LOG_HISTORY_LIMIT = 100;
+
+/**
+ * Fixed-capacity circular buffer providing O(1) insertion and slot reuse
+ * without Array.prototype.shift() shifts or unbounded heap growth.
+ */
+export class TelemetryLogRingBuffer {
+  readonly capacity: number;
+  private readonly slots: (string | undefined)[];
+  private writeIndex = 0;
+  private count = 0;
+
+  constructor(capacity = TELEMETRY_LOG_HISTORY_LIMIT) {
+    if (!Number.isInteger(capacity) || capacity <= 0) {
+      throw new RangeError(`TelemetryLogRingBuffer capacity must be a positive integer (got ${capacity})`);
+    }
+    this.capacity = capacity;
+    this.slots = new Array<string | undefined>(capacity);
+  }
+
+  get size(): number {
+    return this.count;
+  }
+
+  push(entry: string): void {
+    this.slots[this.writeIndex] = entry;
+    this.writeIndex = (this.writeIndex + 1) % this.capacity;
+    if (this.count < this.capacity) {
+      this.count++;
+    }
+  }
+
+  clear(): void {
+    this.slots.fill(undefined);
+    this.writeIndex = 0;
+    this.count = 0;
+  }
+
+  toArray(): string[] {
+    if (this.count === 0) return [];
+    const out = new Array<string>(this.count);
+    const start = this.count < this.capacity ? 0 : this.writeIndex;
+    for (let i = 0; i < this.count; i++) {
+      out[i] = this.slots[(start + i) % this.capacity] as string;
+    }
+    return out;
+  }
+}
+
 export class SmartCurveEngine {
   private config: AppConfig;
   private transport: VirtualEcTransport;
@@ -32,6 +81,8 @@ export class SmartCurveEngine {
   private fanStallCycles = 0;
   private wasEmergencyActive = false;
   private hasPowerState = false;
+  private readonly logBuffer = new TelemetryLogRingBuffer(TELEMETRY_LOG_HISTORY_LIMIT);
+  private logsDirty = false;
 
   constructor(config: AppConfig, transport: VirtualEcTransport, fanCount = 2) {
     this.config = config;
@@ -112,6 +163,10 @@ export class SmartCurveEngine {
   }
 
   getSnapshot(): TelemetrySnapshot {
+    if (this.logsDirty) {
+      this.snapshot.logs = this.logBuffer.toArray();
+      this.logsDirty = false;
+    }
     return {
       ...this.snapshot,
       sensors: this.snapshot.sensors.map((s) => ({ ...s })),
@@ -238,21 +293,7 @@ export class SmartCurveEngine {
     const targetProf = onAcPower ? this.config.acThermalProfile : this.config.batteryThermalProfile;
     if (this.config.thermalProfile === targetProf) return null;
 
-    const saved = {
-      sensorOffsets: this.config.sensorOffsets.map((o) => ({ ...o })),
-      ignoreSensors: this.config.ignoreSensors,
-      log2File: this.config.log2File,
-      log2Csv: this.config.log2Csv,
-      autoPowerSwitch: this.config.autoPowerSwitch,
-      acThermalProfile: this.config.acThermalProfile,
-      batteryThermalProfile: this.config.batteryThermalProfile,
-      fahrenheit: this.config.fahrenheit,
-      uiStyle: this.config.uiStyle,
-      transportPreference: this.config.transportPreference,
-      criticalTempC: this.config.criticalTempC,
-      useTwr: this.config.useTwr,
-    };
-    this.config = { ...applyModelPreset(this.config, model, targetProf), ...saved };
+    this.config = switchThermalProfile(this.config, model, targetProf);
     this.snapshot.lastSmartLevel1 = -1;
     this.snapshot.lastSmartLevel2 = -1;
     this.appendLog(
@@ -688,8 +729,8 @@ export class SmartCurveEngine {
   appendLog(timestampStr: string, text: string): void {
     if (!text) return;
     const line = timestampStr ? `[${timestampStr}] ${text}` : text;
-    this.snapshot.logs.push(line);
-    if (this.snapshot.logs.length > 150) this.snapshot.logs.shift();
+    this.logBuffer.push(line);
+    this.logsDirty = true;
   }
 
   private appendEmergencyLog(timestampStr: string, text: string): void {

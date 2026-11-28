@@ -38,11 +38,24 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
   const f1Lsb = snapshot.fan1Rpm & 0xff;
   const f1Msb = (snapshot.fan1Rpm >> 8) & 0xff;
 
+  const f2Lsb = snapshot.fan2Rpm & 0xff;
+  const f2Msb = (snapshot.fan2Rpm >> 8) & 0xff;
+
   const registers = [
     { addr: '0x2F', name: 'FAN_CTRL (F1)', hex: hex8(snapshot.fan1Ctrl), desc: '0..7, 0x40 MAX, 0x80 BIOS' },
     { addr: '0x31', name: 'FAN_SELECT', hex: model.fanCount >= 2 ? '0x00 / 0x01' : '0x00', desc: ecMap.supportsDualFanSwitch ? 'Dual-fan selector active' : 'Single-fan chassis' },
     { addr: '0x84', name: 'TACHO_LSB', hex: hex8(f1Lsb), desc: `Low byte (${f1Lsb})` },
-    { addr: '0x85', name: 'TACHO_MSB', hex: hex8(f1Msb), desc: `Decoded ${snapshot.fan1Rpm} RPM` },
+    { addr: '0x85', name: 'TACHO_MSB', hex: hex8(f1Msb), desc: `Decoded F1 ${snapshot.fan1Rpm} RPM` },
+    ...(model.fanCount >= 2
+      ? [
+          {
+            addr: '0x31:1',
+            name: 'FAN2_TACHO',
+            hex: `${hex8(f2Msb)}${hex8(f2Lsb).slice(2)}`,
+            desc: `Ctrl ${hex8(snapshot.fan2Ctrl)} · Decoded F2 ${snapshot.fan2Rpm} RPM`,
+          },
+        ]
+      : []),
     ...snapshot.sensors.map((s) => ({
       addr: hex8(s.ecAddr),
       name: s.name.toUpperCase(),
@@ -52,9 +65,9 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="min-w-0 grid grid-cols-1 gap-4 xl:grid-cols-2">
       {/* Virtual EC & Fault Injection Simulator */}
-      <div className="space-y-4 rounded border border-[#192334] bg-[#0B1019] p-3.5">
+      <div className="min-w-0 space-y-4 rounded border border-[#192334] bg-[#0B1019] p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192334] pb-2.5">
           <div>
             <h3 className="text-xs font-semibold text-[#F1F5F9]">Thermal Workload & Safety Fault Simulator</h3>
@@ -110,6 +123,7 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Simulated CPU Load Percentage"
               min={0}
               max={100}
               value={snapshot.simCpuLoadPct}
@@ -131,6 +145,7 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Simulated dGPU Load Percentage"
               min={0}
               max={100}
               value={snapshot.simGpuLoadPct}
@@ -152,6 +167,7 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Simulated Ambient Intake Temperature"
               min={15}
               max={40}
               value={snapshot.simAmbientC}
@@ -168,7 +184,7 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
         </div>
 
         {/* Fault & Hardware Interlock Buttons */}
-        <div className="grid grid-cols-2 gap-2 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           <button
             type="button"
             onClick={onInjectReadError}
@@ -215,15 +231,15 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center justify-between rounded border border-[#192334] bg-[#080C12] px-3 py-2 text-xs">
-          <div className="flex items-center gap-2 text-[#CBD5E1]">
-            <Cpu className="h-3.5 w-3.5 text-[#00F0FF]" />
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#192334] bg-[#080C12] px-3 py-2 text-xs">
+          <div className="flex items-center gap-2 text-[#CBD5E1] min-w-0">
+            <Cpu className="h-3.5 w-3.5 text-[#00F0FF] shrink-0" />
             <span>UseTWR (ThinkPad Row-Transfer 0x1610..0x161F)</span>
           </div>
           <button
             type="button"
             onClick={onToggleUseTwr}
-            className={`rounded px-2.5 py-0.5 font-mono text-xs font-semibold cursor-pointer ${
+            className={`rounded px-2.5 py-0.5 font-mono text-xs font-semibold cursor-pointer shrink-0 ${
               config.useTwr
                 ? 'bg-[#00F0FF]/20 text-[#00F0FF]'
                 : 'bg-[#111827] text-[#94A3B8]'
@@ -235,14 +251,14 @@ export const EcDiagnosticsTab: React.FC<EcDiagnosticsTabProps> = ({
       </div>
 
       {/* Live EC Register Map Hex Table */}
-      <div className="rounded border border-[#192334] bg-[#0B1019] p-3.5">
-        <div className="mb-2 flex items-center justify-between border-b border-[#192334] pb-2">
+      <div className="min-w-0 rounded border border-[#192334] bg-[#0B1019] p-3.5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[#192334] pb-2">
           <h3 className="text-xs font-semibold text-[#F1F5F9]">ThinkPad EC Register Map</h3>
           <span className="font-mono text-[11px] text-[#64748B]">
             Ports 0x{ecMap.cmdPort.toString(16).toUpperCase()} / 0x{ecMap.dataPort.toString(16).toUpperCase()}
           </span>
         </div>
-        <div className="max-h-[400px] overflow-y-auto">
+        <div className="max-h-[400px] overflow-auto">
           <table className="w-full text-left font-mono text-xs">
             <thead>
               <tr className="border-b border-[#192334] text-[#64748B]">

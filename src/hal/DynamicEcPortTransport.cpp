@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -81,6 +82,30 @@ HANDLE CreateOrOpenEcMutex(const wchar_t* name) {
     }
     return h;
 }
+
+std::string QueryModuleFileVersion(HMODULE mod) {
+    wchar_t path[MAX_PATH]{};
+    if (!mod || GetModuleFileNameW(mod, path, MAX_PATH) == 0) {
+        return "installed";
+    }
+    DWORD dummy = 0;
+    const DWORD sz = GetFileVersionInfoSizeW(path, &dummy);
+    if (sz == 0) return "installed";
+    std::vector<BYTE> buf(sz);
+    if (!GetFileVersionInfoW(path, 0, sz, buf.data())) return "installed";
+    VS_FIXEDFILEINFO* ffi = nullptr;
+    UINT ffiLen = 0;
+    if (VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&ffi), &ffiLen) && ffi && ffiLen >= sizeof(VS_FIXEDFILEINFO)) {
+        char ver[64];
+        std::snprintf(
+            ver, sizeof(ver), "%u.%u.%u",
+            HIWORD(ffi->dwFileVersionMS),
+            LOWORD(ffi->dwFileVersionMS),
+            HIWORD(ffi->dwFileVersionLS));
+        return ver;
+    }
+    return "installed";
+}
 #endif
 
 } // namespace
@@ -152,13 +177,16 @@ bool DynamicEcPortTransport::TryInitPawnIO() {
     handle = nullptr;
 
     // Locate compiled PawnIO LPC/EC module binary without external SDK headers
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    const fs::path exeDir = fs::path(exePath).parent_path();
+    wchar_t exePath[1024]{};
+    const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, static_cast<DWORD>(std::size(exePath)));
+    const fs::path exeDir = (exeLen > 0 && exeLen < static_cast<DWORD>(std::size(exePath)))
+        ? fs::path(exePath).parent_path()
+        : fs::current_path();
 
     std::vector<fs::path> searchDirs = {exeDir, exeDir / L"modules"};
-    wchar_t progFiles[MAX_PATH]{};
-    if (GetEnvironmentVariableW(L"ProgramFiles", progFiles, MAX_PATH) > 0) {
+    wchar_t progFiles[1024]{};
+    const DWORD pfLen = GetEnvironmentVariableW(L"ProgramFiles", progFiles, static_cast<DWORD>(std::size(progFiles)));
+    if (pfLen > 0 && pfLen < static_cast<DWORD>(std::size(progFiles))) {
         searchDirs.push_back(fs::path(progFiles) / L"PawnIO");
         searchDirs.push_back(fs::path(progFiles) / L"PawnIO" / L"modules");
     }
@@ -339,7 +367,8 @@ bool DynamicEcPortTransport::TryInitPawnIO() {
     std::snprintf(backend, sizeof(backend), "Direct EC (PawnIO · %s @ 0x%04X/0x%04X)",
                   loadedModuleName.c_str(), ecCtrlPort_, ecDataPort_);
     backendName_ = backend;
-    lastError_ = "Live PawnIO EC verified (" + loadedModuleName + ").";
+    pawnioVersion_ = QueryModuleFileVersion(mod);
+    lastError_ = "Live PawnIO EC verified (" + loadedModuleName + ", PawnIO " + pawnioVersion_ + ").";
     char initDbg[192];
     std::snprintf(initDbg, sizeof(initDbg),
                   "Initialized PawnIO runtime bind using module %s on port pair 0x%04X/0x%04X",
@@ -424,10 +453,7 @@ bool DynamicEcPortTransport::Initialize() {
 void DynamicEcPortTransport::Shutdown() {
 #ifdef _WIN32
     if (available_) {
-        WriteFanLevel(0, 0x80);
-        if (profile_.fanCount >= 2 && memMap_.supportsDualFanSwitch) {
-            WriteFanLevel(1, 0x80);
-        }
+        RestoreBiosControl(profile_.fanCount);
     }
     if (driverKind_ == PortDriverKind::PawnIO && pawnClose_ && pawnHandle_) {
         pawnClose_(pawnHandle_);
@@ -761,6 +787,40 @@ bool DynamicEcPortTransport::ReadTelemetry(EcRawState& outState) {
     }
 #endif
 
+    if (memMap_.layout == EcLayout::NonStandard) {
+        uint8_t nsCtrl = 0;
+        uint8_t nsSpeed = 0;
+        if (!ReadByteFromECUnlocked(memMap_.nsCtrlStatusReg, nsCtrl) ||
+            !ReadByteFromECUnlocked(memMap_.nsSpeedReg, nsSpeed)) {
+            return false;
+        }
+        outState.fan1Ctrl = 0x80;
+        outState.fan2Ctrl = 0x80;
+        outState.fan1Rpm = 0;
+        outState.fan2Rpm = 0;
+        outState.rpmValid = false;
+
+        for (int i = 0; i < memMap_.tempBank0Count && i < 8; ++i) {
+            uint8_t tempByte = 0;
+            if (!ReadByteFromECUnlocked(memMap_.tempBank0Start + i, tempByte)) return false;
+            outState.rawSensors[static_cast<size_t>(i)] = static_cast<int>(tempByte);
+        }
+        for (int i = 0; i < memMap_.tempBank1Count && (8 + i) < 12; ++i) {
+            uint8_t tempByte = 0;
+            if (!ReadByteFromECUnlocked(memMap_.tempBank1Start + i, tempByte)) return false;
+            outState.rawSensors[static_cast<size_t>(8 + i)] = static_cast<int>(tempByte);
+        }
+
+        char nsBuf[128];
+        std::snprintf(
+            nsBuf, sizeof(nsBuf),
+            "NS layout read-only (0x%02X=0x%02X, 0x%02X=%u)",
+            memMap_.nsCtrlStatusReg, nsCtrl, memMap_.nsSpeedReg, nsSpeed);
+        lastError_ = nsBuf;
+        outState.valid = true;
+        return true;
+    }
+
     uint8_t fanCtrl = 0x80;
     if (!ReadByteFromECUnlocked(memMap_.fanCtrlReg, fanCtrl)) return false;
     outState.fan1Ctrl = fanCtrl;
@@ -824,12 +884,21 @@ bool DynamicEcPortTransport::ReadTelemetry(EcRawState& outState) {
 }
 
 bool DynamicEcPortTransport::WriteFanLevel(int fanIndex, int level) {
+    if (!IsWritableFanLevel(level)) {
+        lastError_ = "Rejected fan level outside allowlist: " + std::to_string(level);
+        return false;
+    }
+    if (memMap_.layout == EcLayout::NonStandard) {
+        lastError_ = "NS layout is read-only in this build";
+        return false;
+    }
     if (!available_) return false;
-    const uint8_t target = static_cast<uint8_t>(std::clamp(level, 0, 255));
+    const uint8_t target = static_cast<uint8_t>(level);
 
 #ifdef _WIN32
     for (int i = 0; i < 5; ++i) {
-        if (profile_.fanCount >= 2 && memMap_.supportsDualFanSwitch && profile_.independentDualFanControl) {
+        if (profile_.fanCount >= 2 && memMap_.supportsDualFanSwitch) {
+            const uint8_t targetBank = (fanIndex == 1) ? 0x01 : 0x00;
             bool writeOk = false;
             {
                 EcMutexGuard ecGuard(ecMutex_, legacyEcMutex_);
@@ -837,7 +906,7 @@ bool DynamicEcPortTransport::WriteFanLevel(int fanIndex, int level) {
                     Sleep(50);
                     continue;
                 }
-                writeOk = WriteByteToECUnlocked(memMap_.fanSwitchReg, fanIndex == 1 ? 0x01 : 0x00) &&
+                writeOk = WriteByteToECUnlocked(memMap_.fanSwitchReg, targetBank) &&
                           WriteByteToECUnlocked(memMap_.fanCtrlReg, target);
             }
             if (!writeOk) {
@@ -849,7 +918,7 @@ bool DynamicEcPortTransport::WriteFanLevel(int fanIndex, int level) {
                 EcMutexGuard ecGuard(ecMutex_, legacyEcMutex_);
                 uint8_t verify = 0;
                 if (ecGuard.Acquired() &&
-                    WriteByteToECUnlocked(memMap_.fanSwitchReg, fanIndex == 1 ? 0x01 : 0x00) &&
+                    WriteByteToECUnlocked(memMap_.fanSwitchReg, targetBank) &&
                     ReadByteFromECUnlocked(memMap_.fanCtrlReg, verify) &&
                     verify == target) {
                     return true;
@@ -863,29 +932,17 @@ bool DynamicEcPortTransport::WriteFanLevel(int fanIndex, int level) {
                     Sleep(50);
                     continue;
                 }
-                writeOk = (!memMap_.supportsDualFanSwitch || WriteByteToECUnlocked(memMap_.fanSwitchReg, 0x00)) &&
-                          WriteByteToECUnlocked(memMap_.fanCtrlReg, target);
+                writeOk = WriteByteToECUnlocked(memMap_.fanCtrlReg, target);
             }
             if (!writeOk) {
                 Sleep(100);
                 continue;
             }
             Sleep(100);
-            if (memMap_.supportsDualFanSwitch) {
-                {
-                    EcMutexGuard ecGuard(ecMutex_, legacyEcMutex_);
-                    if (ecGuard.Acquired()) {
-                        (void)(WriteByteToECUnlocked(memMap_.fanSwitchReg, 0x01) &&
-                               WriteByteToECUnlocked(memMap_.fanCtrlReg, target));
-                    }
-                }
-                Sleep(100);
-            }
             {
                 EcMutexGuard ecGuard(ecMutex_, legacyEcMutex_);
                 uint8_t verify = 0;
                 if (ecGuard.Acquired() &&
-                    (!memMap_.supportsDualFanSwitch || WriteByteToECUnlocked(memMap_.fanSwitchReg, 0x00)) &&
                     ReadByteFromECUnlocked(memMap_.fanCtrlReg, verify) &&
                     verify == target) {
                     return true;
@@ -895,11 +952,94 @@ bool DynamicEcPortTransport::WriteFanLevel(int fanIndex, int level) {
         Sleep(250);
     }
     lastError_ = "EC fan write verification failed after 5 attempts.";
+    if (target != 0x80 && !inRestoreBios_) {
+        EmitDebug("EMERGENCY: " + lastError_ + " Escalating to RestoreBiosControl(0x80).");
+        RestoreBiosControl(profile_.fanCount);
+    }
 #else
     (void)fanIndex;
     (void)target;
 #endif
     return false;
+}
+
+bool DynamicEcPortTransport::RestoreBiosControl(int fanCount) {
+    if (!available_) return false;
+    if (memMap_.layout == EcLayout::NonStandard) return false;
+    inRestoreBios_ = true;
+    const int count = (fanCount >= 2 && memMap_.supportsDualFanSwitch) ? 2 : 1;
+    bool allOk = true;
+
+    for (int fan = 0; fan < count; ++fan) {
+        bool fanOk = false;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (WriteFanLevel(fan, 0x80)) {
+                fanOk = true;
+                break;
+            }
+#ifdef _WIN32
+            Sleep(150);
+#endif
+        }
+        EmitDebug("RestoreBiosControl: fan " + std::to_string(fan) + " -> 0x80 " + (fanOk ? "OK" : "FAILED"));
+        if (!fanOk) {
+            allOk = false;
+        }
+    }
+
+    inRestoreBios_ = false;
+    return allOk;
+}
+
+bool DynamicEcPortTransport::DumpEcRange(
+    uint8_t start,
+    uint8_t count,
+    std::array<uint8_t, 256>& out,
+    bool& allZero) {
+    out.fill(0);
+    allZero = true;
+    if (!available_) return false;
+
+    const int total = (count == 0) ? 256 : std::min<int>(static_cast<int>(count), 256 - static_cast<int>(start));
+    int consecutiveFailures = 0;
+    int successfulReads = 0;
+
+    for (int i = 0; i < total; ++i) {
+        const int reg = static_cast<int>(start) + i;
+        if (reg > 255) break;
+
+        uint8_t val = 0;
+        bool ok = false;
+        {
+#ifdef _WIN32
+            EcMutexGuard ecGuard(ecMutex_, legacyEcMutex_);
+            if (ecGuard.Acquired() && PrepareEcTransactionUnlocked(false)) {
+                ok = ReadByteFromECUnlocked(reg, val);
+            }
+#else
+            (void)reg;
+            (void)val;
+#endif
+        }
+
+        if (ok) {
+            out[static_cast<size_t>(reg)] = val;
+            if (val != 0x00) {
+                allZero = false;
+            }
+            consecutiveFailures = 0;
+            ++successfulReads;
+        } else {
+            ++consecutiveFailures;
+            if (consecutiveFailures >= 8) {
+                lastError_ = "DumpEcRange aborted after 8 consecutive read failures.";
+                EmitDebug(lastError_);
+                return false;
+            }
+        }
+    }
+
+    return successfulReads > 0;
 }
 
 bool DynamicEcPortTransport::ToggleBluetooth(bool edr) {
@@ -917,6 +1057,11 @@ bool DynamicEcPortTransport::ToggleBluetooth(bool edr) {
     if (!WriteByteToECUnlocked(offset, next)) return false;
     uint8_t verify = 0;
     if (!ReadByteFromECUnlocked(offset, verify)) return false;
+    if ((verify & mask) != (next & mask)) {
+        lastError_ = "Bluetooth register readback verification failed.";
+        EmitDebug(lastError_);
+        return false;
+    }
     return (verify & mask) != 0;
 }
 

@@ -36,6 +36,11 @@ public:
     bool WriteFanLevel(int fanIndex, int level) override;
     bool ToggleBluetooth(bool edr) override;
 
+    // v3.1 shared safety & read-only diagnostics helpers (S2/S4/W2.2)
+    bool RestoreBiosControl(int fanCount);
+    bool DumpEcRange(uint8_t start, uint8_t count, std::array<uint8_t, 256>& out, bool& allZero);
+    std::string PawnIoVersionString() const { return pawnioVersion_; }
+
 private:
     enum class PortDriverKind { None, PawnIO, TVicPort };
 
@@ -63,6 +68,8 @@ private:
     uint16_t ecDataPort_ = 0x1600;
     int lastFan1Rpm_ = 0;
     int lastFan2Rpm_ = 0;
+    bool inRestoreBios_ = false;
+    std::string pawnioVersion_ = "not installed";
     std::function<void(const std::string&)> debugSink_;
 
 #ifdef _WIN32

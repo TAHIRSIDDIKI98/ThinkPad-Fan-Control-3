@@ -2,6 +2,8 @@
 
 #include "IEcTransport.hpp"
 
+#include <string>
+
 namespace tpfan {
 
 class VirtualEcTransport final : public IEcTransport {
@@ -20,6 +22,7 @@ public:
     bool ReadTelemetry(EcRawState& outState) override;
     bool WriteFanLevel(int fanIndex, int level) override;
     bool ToggleBluetooth(bool edr) override;
+    bool RestoreBiosControl(int fanCount);
 
     void SetModelProfile(const ThinkPadModelProfile& profile);
     void SetWorkload(int cpuLoadPct, int gpuLoadPct, int ambientC);

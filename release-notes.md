@@ -1,89 +1,43 @@
-## TPFanCtrl3 v3.0.0-rc1 (Windows x64)
+## TPFanCtrl3 v3.1.0 "Verified" (Windows x64 & ARM64)
 
-ThinkPad fan control rebuilt in C++26 — a single self-contained executable with no VC++ redistributable,
-no Qt and no third-party libraries.
+Self-contained native C++26 ThinkPad fan controller and Direct2D thermal console with zero external runtime dependencies (`/MT` static CRT).
 
-### Highlights
+### What's New in v3.1.0 "Verified"
 
-- **Direct EC fan control and real RPM** through PawnIO, safe under HVCI / Core Isolation, with a
-  four-level fallback chain: PawnIO direct EC → TVicPort → native WMI/ACPI → virtual dry-run.
-- **Verified on real hardware** — ThinkPad T14 Gen 1, machine type `20S0S1MC00` (i7-10510U):
-  - 6637 RPM measured at EC `0x2F = 0x40` (profile ceiling raised to 6666 after measurement)
-  - ~4257 RPM at level 7, 3275–3676 RPM in BIOS-controlled mode
-  - BIOS `0x80` control restored on every exit path, including crashes (SEH handler) and service stop
-- **Static CRT (`/MT`)** — `dumpbin /dependents` shows only OS DLLs; no vcruntime/msvcp/ucrtbase.
-- **Three UIs**: Direct2D modern console, classic dialog, and an always-on-top mini-HUD; plus tray
-  control with hotkeys and a session-0 Windows service mode (`-i` / `-u`).
-- **Package-tested**: clean release build with 0 warnings, `ctest` 100% pass, service
-  install → run → stop → uninstall verified with no Event Log errors.
+- **Hardware Safety & Fail-Safe Hardening (Invariants S1–S8)**:
+  - Strict EC fan write allowlist (`{0..7, 64, 128}`) enforced at both engine and EC transport boundaries.
+  - Shared `RestoreBiosControl` path restoring BIOS `0x80` on service stop, desktop close, crash/SEH, Ctrl+C, suspend, and lid close.
+  - CPU-temperature validity gate: holds BIOS `0x80` if the CPU probe reads invalid/0, refusing manual/smart writes until live CPU telemetry returns.
+  - External out-of-process watchdog (`TPFanCtrl3.exe --watchdog`) monitors a live shared heartbeat and automatically restores BIOS `0x80` within 5 seconds if the main controller ever hangs or terminates unexpectedly.
+  - Inter-process EC ownership mutex (`Global\TPFanControlEcOwner`) preventing desktop and Session-0 service instances from fighting over EC registers.
+- **Verified-Only Model Policy & 17-Profile Truth Matrix**:
+  - `ModelDatabase` now tracks `verified` status and real-hardware `evidence` links across all 17 ThinkPad profiles (`X1`, `T`, `P`, `Z`, `L`, `E`, 2020–2026).
+  - Unverified hardware defaults to **read-only** monitoring (zero blind writes outside BIOS `0x80` restore) unless you explicitly enable `AllowUnverifiedWrites=1` after reviewing the first-run confirmation prompt.
+- **Read-Only EC Diagnostics & `TPACPI_FAN_NS` Plumbing**:
+  - Live `EcDiagnostics` probes EC layout (`Classic`, `NonStandard` `0x93/0x95`, `Unknown`), builds a privacy-redacted hardware report (partial SKU `PF1A****`, no username/hostname/MAC), optionally runs a guarded 256-byte scan, and generates a one-click pre-filled GitHub issue URL.
+- **v3.1 Thermal Intelligence & Desktop Ergonomics**:
+  - **First-Run Setup Wizard** (`--setup`), **Auto-Start with Windows** via elevated Task Scheduler task (no UAC prompt on sign-in), and persistent **Status Strip** (model verification, EC layout, watchdog status, active owner, PawnIO version).
+  - **Anti-Yoyo EMA + Dwell Smoothing** (`TempSmoothingAlpha`, `RampUpDwellSec`) with instant critical-temperature safety bypass.
+  - **Auto Fan Calibration Sweep** (`L0..L7 + MAX64`) + **Fan Health Drift Alert** (`CalibratedRpm1`, `DriftWarnPct`).
+  - **Modern Standby S0ix Guard** + conflicting thermal-tool scanner (Lenovo Vantage / NoteBook FanControl / FanControl / SpeedFan).
+  - **Per-App Auto Profile Rules** (`AppRule=exe|action`), **Quiet Timer** (`QuietTimerMins`), **CLI Named-Pipe IPC** (`--status`, `--set-mode`, `--set-level`, `--set-profile`, `--quiet-timer`), **Zoomable 5M/30M History Graph**, **Direct2D Curve Editor**, **Customizable Global Hotkeys**, and **Dynamic Tray Temperature Modes**.
+  - **Privacy-Preserving Release Check** against GitHub Releases + SHA-256 checksum verification + Authenticode status inspection (never auto-installs).
 
-### Install
+### Install & Downloads
 
-**Portable — just run it.** Double-click `TPFanCtrl3.exe` and accept the Windows UAC prompt.
-The executable always requests administrator rights (fan control talks to the embedded controller),
-so Windows asks once per launch; there is no separate "run as administrator" step and no installer,
-DLL or runtime to place first. First launch creates `TPFanControl.ini` beside the exe.
+1. **Direct Installer (Recommended)**: Download and run `TPFanCtrl3-3.1.0-setup.exe` (x64) or `TPFanCtrl3-3.1.0-setup-arm64.exe` (Snapdragon ARM64). Includes optional **"Start automatically at Windows sign-in"** Task Scheduler integration and optional Session-0 Windows Service setup, while preserving existing `TPFanControl.ini` files on upgrade. Silent winget-compatible flags: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`.
+2. **Standalone Portable Executable**: Download `TPFanCtrl3.exe` directly and run it anywhere—first launch writes `TPFanControl.ini` beside the exe and opens the Setup Wizard.
+3. **Direct EC Control Driver (HVCI / Core Isolation Safe)**: Install PawnIO 2.2 or newer separately (not bundled due to GPL-2.0):
+   ```powershell
+   winget install namazso.PawnIO
+   ```
+   Without PawnIO, TPFanCtrl3 runs cleanly in WMI/ACPI temperature-monitor mode without writing EC fan speeds.
 
-**Full install** — elevated PowerShell in the extracted folder:
+### Signing & SmartScreen Notice
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\Install-TPFanCtrl3.ps1
-```
+- Unsigned CI builds may trigger a Windows Defender SmartScreen warning on first run (*More info → Run anyway*) until SignPath/code-signing credentials are attached to releases. Always compare downloaded files against `SHA256SUMS.txt` (`Get-FileHash .\TPFanCtrl3.exe -Algorithm SHA256`).
 
-Add `-InstallService` to also register the headless Windows service.
+### Checksums & Hardware Validation Scope
 
-For direct EC fan control and the RPM tachometer, install PawnIO 2.2 or newer once:
-
-```powershell
-winget install namazso.PawnIO
-```
-
-PawnIO ships the ThinkPad EC modules (`LpcThinkpadEC.bin`, `LpcACPIEC.bin`) in
-`C:\Program Files\PawnIO\`, so nothing has to be copied by hand — start the app afterwards and the
-status row shows the live EC port pair, fan level register and real RPM.
-
-Without PawnIO the app still starts and reads temperatures, but it cannot drive the fan; the WMI
-fallback tier has no fan write path. This is the only optional dependency.
-
-Uninstall: `powershell -ExecutionPolicy Bypass -File .\Uninstall-TPFanCtrl3.ps1`
-(add `-PurgeConfig` to remove saved INI and logs).
-
-### What is in the package
-
-| File | Purpose |
-|---|---|
-| `TPFanCtrl3.exe` | The application (x64, static CRT) |
-| `Install-TPFanCtrl3.ps1` | Program Files install, Start Menu shortcut, optional service |
-| `Uninstall-TPFanCtrl3.ps1` | Removes service, shortcuts and program files |
-| `INSTALL.txt` | Short quick-start instructions |
-| `LICENSE.txt` | License |
-| `RELEASE-NOTES.md` | This document |
-
-A standalone `TPFanCtrl3.exe` and `SHA256SUMS.txt` are attached to this release as well.
-
-### Known limitations
-
-- The binary is **not code-signed**, so Windows SmartScreen may show "Windows protected your PC"
-  on first launch: click **More info → Run anyway**. Signing requires a certificate the project does
-  not have.
-- Only **x64** is built; there is no ARM64 package for this release.
-- Without PawnIO the app still runs in WMI mode: real temperatures, but no raw EC fan writes or RPM.
-  This is by design, not a failure.
-- Lid-close, suspend/resume (`PBT_APMSUSPEND`) and AC↔battery profile switching have not been
-  exercised on hardware yet.
-- The native UI (tabs, gauge arcs, heatmap, glitch shader, mini-HUD, classic dialog, DPI 100/125/150%)
-  has not had a full manual visual pass.
-
-### Reporting issues
-
-Please include your ThinkPad model and machine type, the Windows build, your PawnIO version, and
-`TPFanControl.log` from the application folder. Fan-control bugs are almost always EC-layout specific,
-so the model string matters more than anything else.
-
-### Checksums
-
-See `SHA256SUMS.txt`. Verify with:
-
-```powershell
-Get-FileHash .\TPFanCtrl3.exe -Algorithm SHA256
-```
+- Full SHA-256 digests are published in `SHA256SUMS.txt` alongside release assets.
+- Hardware fan control has been physically validated on **ThinkPad T14 Gen 1 (`20S0S1MC00`, Intel i7-10510U)** via PawnIO direct EC. Other 2020–2026 ThinkPad profiles run in read-only mode until community EC diagnostic reports confirm register layouts.

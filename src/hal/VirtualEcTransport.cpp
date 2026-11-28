@@ -1,4 +1,5 @@
 #include "VirtualEcTransport.hpp"
+#include "../core/EcMemoryMap.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -101,16 +102,27 @@ bool VirtualEcTransport::ReadTelemetry(EcRawState& outState) {
 }
 
 bool VirtualEcTransport::WriteFanLevel(int fanIndex, int level) {
-    const uint8_t clamped = static_cast<uint8_t>(std::clamp(level, 0, 255));
+    if (!IsWritableFanLevel(level)) {
+        return false;
+    }
+    const uint8_t target = static_cast<uint8_t>(level);
     if (fanIndex == 0 || !profile_.independentDualFanControl) {
-        fan1Ctrl_ = clamped;
+        fan1Ctrl_ = target;
         if (!profile_.independentDualFanControl) {
-            fan2Ctrl_ = clamped;
+            fan2Ctrl_ = target;
         }
     } else {
-        fan2Ctrl_ = clamped;
+        fan2Ctrl_ = target;
     }
     return true;
+}
+
+bool VirtualEcTransport::RestoreBiosControl(int fanCount) {
+    bool ok = WriteFanLevel(0, 0x80);
+    if (fanCount >= 2 && profile_.fanCount >= 2) {
+        ok = WriteFanLevel(1, 0x80) && ok;
+    }
+    return ok;
 }
 
 bool VirtualEcTransport::ToggleBluetooth(bool /*edr*/) {

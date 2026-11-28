@@ -102,3 +102,10 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #00f0ff;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .glitch-active,
+  .emergency-card-flicker {
+    animation: none;
+  }
+}

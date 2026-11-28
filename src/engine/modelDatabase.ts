@@ -506,55 +506,43 @@ function cloneCurve(curve: SmartLevelPoint[]): SmartLevelPoint[] {
   return curve.map((c) => ({ ...c }));
 }
 
-export function applyModelPreset(
+export function switchThermalProfile(
   config: AppConfig,
   model: ThinkPadModelProfile,
   profile: ThermalProfileKind
 ): AppConfig {
-  const next: AppConfig = {
-    ...config,
-    modelProfileId: model.id,
-    thermalProfile: profile,
-    sensorNames: [...model.defaultSensorNames],
-    ignoreSensors: model.defaultIgnoreSensors,
-  };
+  let sm1: SmartLevelPoint[];
+  let sm2: SmartLevelPoint[];
+  let label1: string;
+  let label2: string;
 
   if (profile === 'Whisper') {
-    next.smartLevels1 = cloneCurve(model.whisperCurve);
-    next.smartLevels2 = cloneCurve(model.balancedCurve);
-    next.menuLabelSm1 = 'Whisper';
-    next.menuLabelSm2 = 'Balanced';
+    sm1 = cloneCurve(model.whisperCurve);
+    sm2 = cloneCurve(model.balancedCurve);
+    label1 = 'Whisper';
+    label2 = 'Balanced';
   } else if (profile === 'Balanced') {
-    next.smartLevels1 = cloneCurve(model.balancedCurve);
-    next.smartLevels2 = cloneCurve(model.perfCurve);
-    next.menuLabelSm1 = 'Balanced';
-    next.menuLabelSm2 = 'Performance';
+    sm1 = cloneCurve(model.balancedCurve);
+    sm2 = cloneCurve(model.perfCurve);
+    label1 = 'Balanced';
+    label2 = 'Performance';
   } else {
-    next.smartLevels1 = cloneCurve(model.perfCurve);
-    next.smartLevels2 = cloneCurve(model.whisperCurve);
-    next.menuLabelSm1 = 'Performance';
-    next.menuLabelSm2 = 'Whisper';
+    sm1 = cloneCurve(model.perfCurve);
+    sm2 = cloneCurve(model.whisperCurve);
+    label1 = 'Performance';
+    label2 = 'Whisper';
   }
 
-  next.dualFanIndependent = model.independentDualFanControl && model.fan2PerfCurve.length > 0;
-  next.manualFansLinked = !next.dualFanIndependent;
-  if (next.dualFanIndependent) {
-    next.fan2SmartLevels1 = cloneCurve(model.fan2PerfCurve);
-    next.fan2SmartLevels2 = cloneCurve(model.fan2PerfCurve);
-    next.fan1SensorSource = 'cpu';
-    next.fan2SensorSource = 'gpu';
-  } else {
-    next.fan2SmartLevels1 = cloneCurve(next.smartLevels1);
-    next.fan2SmartLevels2 = cloneCurve(next.smartLevels2);
-    next.fan1SensorSource = 'max';
-    next.fan2SensorSource = 'max';
-  }
+  let f2Sm1 =
+    config.dualFanIndependent && model.fan2PerfCurve.length > 0
+      ? cloneCurve(model.fan2PerfCurve)
+      : cloneCurve(sm1);
+  let f2Sm2 =
+    config.dualFanIndependent && model.fan2PerfCurve.length > 0
+      ? cloneCurve(model.fan2PerfCurve)
+      : cloneCurve(sm2);
 
-  if (model.ecPortType === 'WmiAcpiOnly') {
-    next.transportPreference = TransportTier.NativeWmiAcpi;
-  }
-
-  if (next.fahrenheit) {
+  if (config.fahrenheit) {
     const toFahrCurve = (curve: SmartLevelPoint[]) =>
       curve.map((pt) => ({
         ...pt,
@@ -562,11 +550,44 @@ export function applyModelPreset(
         hystUp: pt.hystUp > 0 ? Math.max(1, Math.round((pt.hystUp * 9) / 5)) : 0,
         hystDown: pt.hystDown > 0 ? Math.max(1, Math.round((pt.hystDown * 9) / 5)) : 0,
       }));
-    next.smartLevels1 = toFahrCurve(next.smartLevels1);
-    next.smartLevels2 = toFahrCurve(next.smartLevels2);
-    next.fan2SmartLevels1 = toFahrCurve(next.fan2SmartLevels1);
-    next.fan2SmartLevels2 = toFahrCurve(next.fan2SmartLevels2);
+    sm1 = toFahrCurve(sm1);
+    sm2 = toFahrCurve(sm2);
+    f2Sm1 = toFahrCurve(f2Sm1);
+    f2Sm2 = toFahrCurve(f2Sm2);
   }
 
-  return next;
+  return {
+    ...config,
+    thermalProfile: profile,
+    menuLabelSm1: label1,
+    menuLabelSm2: label2,
+    smartLevels1: sm1,
+    smartLevels2: sm2,
+    fan2SmartLevels1: f2Sm1,
+    fan2SmartLevels2: f2Sm2,
+  };
+}
+
+export function applyModelPreset(
+  config: AppConfig,
+  model: ThinkPadModelProfile,
+  profile: ThermalProfileKind
+): AppConfig {
+  const dualIndependent = model.independentDualFanControl && model.fan2PerfCurve.length > 0;
+  const next: AppConfig = {
+    ...config,
+    modelProfileId: model.id,
+    sensorNames: [...model.defaultSensorNames],
+    ignoreSensors: model.defaultIgnoreSensors,
+    dualFanIndependent: dualIndependent,
+    manualFansLinked: !dualIndependent,
+    fan1SensorSource: dualIndependent ? 'cpu' : 'max',
+    fan2SensorSource: dualIndependent ? 'gpu' : 'max',
+    transportPreference:
+      model.ecPortType === 'WmiAcpiOnly'
+        ? TransportTier.NativeWmiAcpi
+        : config.transportPreference,
+  };
+
+  return switchThermalProfile(next, model, profile);
 }

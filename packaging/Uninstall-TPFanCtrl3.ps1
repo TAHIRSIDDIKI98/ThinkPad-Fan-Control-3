@@ -39,6 +39,15 @@ if ($runningProcs) {
     throw "TPFanCtrl3.exe is still running. Please close it from the tray icon first so BIOS fan control (0x80) is restored cleanly."
 }
 
+& schtasks.exe /Query /TN "TPFanCtrl3" *> $null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "==> Removing TPFanCtrl3 logon scheduled task..." -ForegroundColor Cyan
+    & schtasks.exe /Delete /F /TN "TPFanCtrl3" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Failed to remove scheduled task 'TPFanCtrl3' (exit code $LASTEXITCODE)."
+    }
+}
+
 $startMenuDir = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\TPFanCtrl3"
 if (Test-Path $startMenuDir) {
     Remove-Item $startMenuDir -Recurse -Force

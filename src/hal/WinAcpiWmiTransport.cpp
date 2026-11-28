@@ -218,12 +218,15 @@ bool WinAcpiWmiTransport::Initialize() {
     bstrWql_ = SysAllocString(L"WQL");
     bstrQuery_ = SysAllocString(L"SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
     lastCoolingPolicy_ = 0xFFFFFFFFu;
+    bool btState = false;
+    bluetoothSupported_ = ProbeFirstBluetoothRadio(false, btState);
     initialized_ = true;
     lastError_ = "WMI ROOT\\WMI connected (no hardware EC tachometer; thermal zones only).";
     return true;
 #else
     lastError_ = "Windows WMI/ACPI unavailable on non-Windows host.";
     initialized_ = false;
+    bluetoothSupported_ = false;
     return false;
 #endif
 }
@@ -252,16 +255,12 @@ void WinAcpiWmiTransport::Shutdown() {
     }
     lastCoolingPolicy_ = 0xFFFFFFFFu;
 #endif
+    bluetoothSupported_ = false;
     initialized_ = false;
 }
 
 bool WinAcpiWmiTransport::SupportsBluetoothControl() const {
-#ifdef _WIN32
-    bool state = false;
-    return ProbeFirstBluetoothRadio(false, state);
-#else
-    return false;
-#endif
+    return bluetoothSupported_;
 }
 
 bool WinAcpiWmiTransport::ReadTelemetry(EcRawState& outState) {

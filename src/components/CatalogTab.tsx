@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
-import { filterModels } from '../engine/modelDatabase';
+import { filterModels, THINKPAD_MODELS } from '../engine/modelDatabase';
 import {
   archToString,
   ecPortToString,
@@ -30,14 +30,15 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ activeModelId, onApplyMo
   const models = useMemo(() => filterModels(series, arch, query), [series, arch, query]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="relative flex-1 min-w-[220px]">
+    <div className="min-w-0 grid grid-cols-1 gap-3">
+      <div className="min-w-0 grid grid-cols-1 xl:grid-cols-[minmax(200px,1fr)_auto_auto] items-center gap-2.5 rounded border border-[#192334] bg-[#0B1019] p-3">
+        <div className="relative min-w-0">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#64748B]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="Filter ThinkPad model profiles"
             placeholder="Filter ThinkPad X1, T14, P1, Z16, Gen, or CPU..."
             className="w-full rounded border border-[#1E293B] bg-[#070B12] py-1.5 pl-8 pr-3 text-xs text-[#F1F5F9] placeholder-[#64748B] focus:border-[#00F0FF] focus:outline-none"
           />
@@ -48,8 +49,9 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ activeModelId, onApplyMo
             <button
               key={s ?? 'all'}
               type="button"
+              aria-pressed={series === s}
               onClick={() => setSeries(s)}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 series === s
                   ? 'bg-[#00F0FF]/20 text-[#00F0FF] ring-1 ring-[#00F0FF]/50'
                   : 'bg-[#0E1624] text-[#94A3B8] hover:text-white'
@@ -65,8 +67,9 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ activeModelId, onApplyMo
             <button
               key={a.label}
               type="button"
+              aria-pressed={arch === a.value}
               onClick={() => setArch(a.value)}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 arch === a.value
                   ? 'bg-[#10B981]/20 text-[#34D399] ring-1 ring-[#10B981]/50'
                   : 'bg-[#0E1624] text-[#94A3B8] hover:text-white'
@@ -80,7 +83,7 @@ export const CatalogTab: React.FC<CatalogTabProps> = ({ activeModelId, onApplyMo
 
       {models.length === 0 ? (
         <div className="rounded border border-[#192334] bg-[#0B1019] p-8 text-center text-xs text-[#94A3B8]">
-          No ThinkPad profiles matched "{query}". Clear the search or series filter to view all 14 profiles.
+          No ThinkPad profiles matched "{query}". Clear the search or series filter to view all {THINKPAD_MODELS.length} profiles.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

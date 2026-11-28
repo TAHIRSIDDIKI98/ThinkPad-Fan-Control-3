@@ -11,33 +11,53 @@
 #include <commdlg.h>
 #include <shellapi.h>
 
+#include "../core/EcDiagnostics.hpp"
 #include "../core/EcMemoryMap.hpp"
 #include "../core/FileLogger.hpp"
 #include "../core/IniConfig.hpp"
 #include "../core/ModelDatabase.hpp"
 #include "../core/SmartCurveEngine.hpp"
+#include "../core/ThermalFeatures.hpp"
+#include "../core/UpdateCheck.hpp"
 #include "../hal/DynamicEcPortTransport.hpp"
 #include "../hal/VirtualEcTransport.hpp"
 #include "../hal/WinAcpiWmiTransport.hpp"
 #include "../../res/resource.h"
+#include "AutoStart.hpp"
 #include "ClassicDialogWindow.hpp"
+#include "EcOwnership.hpp"
 #include "MiniHudWindow.hpp"
 #include "ModernConsoleWindow.hpp"
+#include "SetupWizard.hpp"
 #include "TrayIconHost.hpp"
+#include "WatchdogProcess.hpp"
+#include "WinSystemGuards.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <charconv>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <cwctype>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "wintrust.lib")
+#pragma comment(lib, "version.lib")
+#pragma comment(lib, "powrprof.lib")
 
 namespace {
 
@@ -50,11 +70,16 @@ const GUID kGuidLidSwitchStateChange = {
     0xba3e0f4d, 0xb817, 0x4094, {0xa2, 0xd1, 0xd5, 0x63, 0x79, 0xe6, 0xa0, 0xf3}
 };
 
+const GUID kGuidConsoleDisplayState = {
+    0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}
+};
+
 std::atomic<tpfan::IEcTransport*> gCrashSafePhysicalTransport{nullptr};
 std::atomic<int> gCrashFanCount{1};
 std::atomic<bool> gBeepActive{false};
 std::atomic<bool> gAppExiting{false};
 
+// Raw, allocation-free emergency crash handler restoring 0x80 on all fans.
 LONG WINAPI EmergencyCrashRestoreBiosHandler(EXCEPTION_POINTERS*) {
     if (auto* phys = gCrashSafePhysicalTransport.exchange(nullptr, std::memory_order_acq_rel)) {
         phys->WriteFanLevel(0, 0x80);
@@ -63,6 +88,18 @@ LONG WINAPI EmergencyCrashRestoreBiosHandler(EXCEPTION_POINTERS*) {
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+bool RestoreTransportBiosControl(const std::shared_ptr<tpfan::IEcTransport>& transport, int fanCount) {
+    if (!transport) return false;
+    if (auto ec = std::dynamic_pointer_cast<tpfan::DynamicEcPortTransport>(transport)) {
+        return ec->RestoreBiosControl(fanCount);
+    }
+    bool ok = transport->WriteFanLevel(0, 0x80);
+    if (fanCount >= 2) {
+        ok = transport->WriteFanLevel(1, 0x80) && ok;
+    }
+    return ok;
 }
 
 std::string CurrentTimestampString() {
@@ -74,10 +111,29 @@ std::string CurrentTimestampString() {
     return buf;
 }
 
+std::string CurrentUtcIsoTimestamp() {
+    SYSTEMTIME st{};
+    GetSystemTime(&st);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                  st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    return buf;
+}
+
+std::wstring CurrentReportFileStamp() {
+    SYSTEMTIME st{};
+    GetSystemTime(&st);
+    wchar_t buf[32]{};
+    swprintf_s(buf, L"%04u%02u%02u-%02u%02u",
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    return buf;
+}
+
 std::wstring GetExeDirectoryW() {
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring s(path);
+    wchar_t path[1024]{};
+    const DWORD len = GetModuleFileNameW(nullptr, path, 1024);
+    if (len == 0 || len >= 1024) return L".";
+    std::wstring s(path, len);
     const size_t pos = s.find_last_of(L"\\/");
     return (pos != std::wstring::npos) ? s.substr(0, pos) : L".";
 }
@@ -100,6 +156,13 @@ std::wstring Utf8ToWide(const std::string& s) {
     return out;
 }
 
+std::string LowerAscii(std::string s) {
+    std::ranges::transform(s, s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
 bool HasCliFlag(const std::wstring& args, wchar_t flag) {
     const wchar_t lower = static_cast<wchar_t>(std::towlower(flag));
     for (size_t i = 0; i + 1 < args.size(); ++i) {
@@ -111,6 +174,45 @@ bool HasCliFlag(const std::wstring& args, wchar_t flag) {
         }
     }
     return false;
+}
+
+void QueryBiosEcWindowsMetadata(std::string& outBios, std::string& outEc, std::string& outWinBuild) {
+    outBios.clear();
+    outEc.clear();
+    outWinBuild.clear();
+
+    auto readRegStr = [](const wchar_t* subKey, const wchar_t* valueName) -> std::string {
+        wchar_t buf[256]{};
+        DWORD cb = sizeof(buf);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, subKey, valueName, RRF_RT_REG_SZ, nullptr, buf, &cb) == ERROR_SUCCESS) {
+            return WideToUtf8(buf);
+        }
+        return {};
+    };
+    auto readRegDword = [](const wchar_t* subKey, const wchar_t* valueName, DWORD& outVal) -> bool {
+        DWORD cb = sizeof(outVal);
+        return RegGetValueW(HKEY_LOCAL_MACHINE, subKey, valueName, RRF_RT_REG_DWORD, nullptr, &outVal, &cb) == ERROR_SUCCESS;
+    };
+
+    outBios = readRegStr(L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"BIOSVersion");
+    DWORD ecMaj = 0;
+    DWORD ecMin = 0;
+    if (readRegDword(L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"ECFirmwareMajorVersion", ecMaj) &&
+        readRegDword(L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"ECFirmwareMinorVersion", ecMin) &&
+        ecMaj != 255) {
+        outEc = std::to_string(ecMaj) + "." + std::to_string(ecMin);
+    }
+
+    const std::string prod = readRegStr(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"ProductName");
+    const std::string dispVer = readRegStr(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"DisplayVersion");
+    const std::string buildNum = readRegStr(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber");
+    DWORD ubr = 0;
+    const bool hasUbr = readRegDword(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR", ubr);
+    outWinBuild = (prod.empty() ? "Windows" : prod);
+    if (!dispVer.empty()) outWinBuild += " " + dispVer;
+    if (!buildNum.empty()) {
+        outWinBuild += " (Build " + buildNum + (hasUbr ? ("." + std::to_string(ubr)) : "") + ")";
+    }
 }
 
 std::string ReadFileUtf8(const std::wstring& path) {
@@ -324,8 +426,6 @@ std::shared_ptr<tpfan::IEcTransport> CreateBestTransportForConfig(
     const tpfan::AppConfig& config,
     const tpfan::ThinkPadModelProfile& model,
     tpfan::FileLogger& logger) {
-    // Tiered Hardware Transport Selection:
-    // PawnIO -> TVicPort (inside DynamicEcPortTransport) -> Native WMI/ACPI -> Virtual Dry-Run
     std::shared_ptr<tpfan::IEcTransport> out;
     if ((config.transportPreference == tpfan::TransportTier::Auto ||
          config.transportPreference == tpfan::TransportTier::DirectEc) &&
@@ -359,25 +459,57 @@ std::shared_ptr<tpfan::IEcTransport> CreateBestTransportForConfig(
     return out;
 }
 
+void SyncEngineSecurityMetadata(
+    tpfan::SmartCurveEngine& engine,
+    const tpfan::ThinkPadModelProfile& model,
+    const std::shared_ptr<tpfan::IEcTransport>& transport,
+    const tpfan::AppConfig& config,
+    const tpfan::EcOwnershipGuard& ownerGuard) {
+    engine.SetModelVerification(model.verified, model.evidence);
+
+    const auto map = tpfan::GetMemoryMapForProfile(model);
+    std::string layoutStr = tpfan::LayoutLabel(map.layout);
+    if (map.layout == tpfan::EcLayout::Classic) layoutStr += " (0x2F/0x84)";
+    else if (map.layout == tpfan::EcLayout::NonStandard) layoutStr += " (0x93/0x95)";
+    engine.SetEcLayoutLabel(layoutStr);
+
+    if (auto ec = std::dynamic_pointer_cast<tpfan::DynamicEcPortTransport>(transport)) {
+        engine.SetPawnIoVersion(ec->PawnIoVersionString());
+    } else {
+        engine.SetPawnIoVersion("not installed");
+    }
+
+    const bool modelWritable = model.verified || config.allowUnverifiedWrites;
+    engine.SetControlOwner(ownerGuard.OwnerLabel());
+    engine.SetWritePermission(ownerGuard.OwnsEc() && modelWritable);
+}
+
 void InitTransportAndEngine(
     bool debugMode,
+    tpfan::HostHardwareInfo& outHwInfo,
     tpfan::AppConfig& outConfig,
     tpfan::ThinkPadModelProfile& outModel,
     std::shared_ptr<tpfan::IEcTransport>& outTransport,
     std::unique_ptr<tpfan::SmartCurveEngine>& outEngine,
-    tpfan::FileLogger& logger) {
+    tpfan::FileLogger& logger,
+    bool& outHadIniOnDisk,
+    bool& outHadAllowUnverifiedKey) {
     logger.SetDirectory(WideToUtf8(GetExeDirectoryW()));
     logger.SetDebugMode(debugMode);
 
-    const auto hwInfo = tpfan::WinAcpiWmiTransport::DetectHostHardware();
+    outHwInfo = tpfan::WinAcpiWmiTransport::DetectHostHardware();
     const auto& detectedModel = tpfan::ModelDatabase::DetectFromSmbios(
-        hwInfo.smbiosVersion, hwInfo.systemSku, hwInfo.cpuArch);
+        outHwInfo.smbiosVersion, outHwInfo.systemSku, outHwInfo.cpuArch);
 
-    EmitDebugTrace(&logger, "Detected SMBIOS='" + hwInfo.smbiosVersion + "' SKU='" + hwInfo.systemSku +
-                            "' CPU='" + hwInfo.cpuBrand + "' -> Profile='" + detectedModel.id + "'");
+    EmitDebugTrace(&logger, "Detected SMBIOS='" + outHwInfo.smbiosVersion + "' SKU='" +
+                            tpfan::RedactSerial(outHwInfo.systemSku) +
+                            "' CPU='" + outHwInfo.cpuBrand + "' -> Profile='" + detectedModel.id + "'");
 
     const std::wstring iniPath = GetExeDirectoryW() + L"\\TPFanControl.ini";
+    outHadIniOnDisk = (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES);
     const std::string iniContents = ReadFileUtf8(iniPath);
+    outHadAllowUnverifiedKey = !iniContents.empty() && (iniContents.find("AllowUnverifiedWrites") != std::string::npos);
+
     if (!iniContents.empty()) {
         outConfig = tpfan::IniConfig::Parse(iniContents);
         if (const auto* found = tpfan::ModelDatabase::FindById(outConfig.modelProfileId)) {
@@ -402,6 +534,8 @@ void InitTransportAndEngine(
 struct ServiceGlobals {
     SERVICE_STATUS_HANDLE statusHandle = nullptr;
     SERVICE_STATUS status{};
+    DWORD checkPoint = 1;
+    std::mutex statusMutex;
     HANDLE stopEvent = nullptr;
     bool debugMode = false;
     bool suspended = false;
@@ -411,10 +545,12 @@ struct ServiceGlobals {
     tpfan::ThinkPadModelProfile* model = nullptr;
     std::shared_ptr<tpfan::IEcTransport>* transport = nullptr;
     tpfan::SmartCurveEngine* engine = nullptr;
+    tpfan::EcOwnershipGuard* ownership = nullptr;
+    tpfan::WatchdogController* watchdog = nullptr;
 } gSvc;
 
 void ReportServiceState(DWORD currentState, DWORD exitCode, DWORD waitHintMs) {
-    static DWORD checkPoint = 1;
+    std::lock_guard<std::mutex> lock(gSvc.statusMutex);
     gSvc.status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     gSvc.status.dwCurrentState = currentState;
     gSvc.status.dwWin32ExitCode = exitCode;
@@ -424,7 +560,7 @@ void ReportServiceState(DWORD currentState, DWORD exitCode, DWORD waitHintMs) {
         : (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_POWEREVENT);
     gSvc.status.dwCheckPoint = (currentState == SERVICE_RUNNING || currentState == SERVICE_STOPPED)
         ? 0
-        : checkPoint++;
+        : gSvc.checkPoint++;
     if (gSvc.statusHandle) {
         SetServiceStatus(gSvc.statusHandle, &gSvc.status);
     }
@@ -442,10 +578,8 @@ DWORD WINAPI ServiceCtrlHandlerEx(DWORD control, DWORD eventType, void* /*eventD
                 std::lock_guard<std::mutex> lock(gSvc.runtimeMutex);
                 gSvc.suspended = true;
                 if (gSvc.transport && *gSvc.transport) {
-                    (*gSvc.transport)->WriteFanLevel(0, 0x80);
-                    if (gSvc.model && gSvc.model->fanCount >= 2) {
-                        (*gSvc.transport)->WriteFanLevel(1, 0x80);
-                    }
+                    const int fc = gSvc.model ? gSvc.model->fanCount : 1;
+                    RestoreTransportBiosControl(*gSvc.transport, fc);
                 }
                 EmitDebugTrace(gSvc.logger, "Service received PBT_APMSUSPEND -> restored BIOS (0x80) control.");
                 if (gSvc.engine && gSvc.logger && gSvc.config) {
@@ -477,9 +611,13 @@ DWORD WINAPI ServiceCtrlHandlerEx(DWORD control, DWORD eventType, void* /*eventD
                 }
             }
             return NO_ERROR;
-        case SERVICE_CONTROL_INTERROGATE:
-            ReportServiceState(gSvc.status.dwCurrentState, NO_ERROR, 0);
+        case SERVICE_CONTROL_INTERROGATE: {
+            std::lock_guard<std::mutex> lock(gSvc.statusMutex);
+            if (gSvc.statusHandle) {
+                SetServiceStatus(gSvc.statusHandle, &gSvc.status);
+            }
             return NO_ERROR;
+        }
         default:
             return ERROR_CALL_NOT_IMPLEMENTED;
     }
@@ -499,12 +637,32 @@ void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR* /*argv*/) {
     }
 
     tpfan::FileLogger logger(WideToUtf8(GetExeDirectoryW()));
+    tpfan::HostHardwareInfo hwInfo;
     tpfan::AppConfig config;
     tpfan::ThinkPadModelProfile model;
     std::shared_ptr<tpfan::IEcTransport> transport;
     std::unique_ptr<tpfan::SmartCurveEngine> engine;
+    bool hadIni = false;
+    bool hadUnverifiedKey = false;
 
-    InitTransportAndEngine(gSvc.debugMode, config, model, transport, engine, logger);
+    tpfan::EcOwnershipGuard ownership;
+    const bool ownsEc = ownership.TryAcquire("SERVICE");
+
+    InitTransportAndEngine(gSvc.debugMode, hwInfo, config, model, transport, engine, logger, hadIni, hadUnverifiedKey);
+    SyncEngineSecurityMetadata(*engine, model, transport, config, ownership);
+
+    if (!ownsEc) {
+        EmitDebugTrace(&logger, "EC owned by desktop instance; running read-only");
+    }
+
+    tpfan::WatchdogController watchdog;
+    const bool needWd = ownsEc && transport && (transport->Tier() == tpfan::TransportTier::DirectEc);
+    if (needWd) {
+        watchdog.Start(model.fanCount, model.id, true);
+    }
+    engine->SetRequireWatchdogForDirectEc(needWd);
+    engine->SetWatchdogAlive(watchdog.IsAlive());
+
     gCrashFanCount.store(model.fanCount, std::memory_order_release);
     gCrashSafePhysicalTransport.store(transport.get(), std::memory_order_release);
     SetUnhandledExceptionFilter(EmergencyCrashRestoreBiosHandler);
@@ -518,6 +676,8 @@ void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR* /*argv*/) {
         gSvc.model = &model;
         gSvc.transport = &transport;
         gSvc.engine = engine.get();
+        gSvc.ownership = &ownership;
+        gSvc.watchdog = &watchdog;
     }
     EmitDebugTrace(&logger, "Windows Service started in Session 0.");
 
@@ -528,6 +688,18 @@ void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR* /*argv*/) {
         {
             std::lock_guard<std::mutex> lock(gSvc.runtimeMutex);
             if (!gSvc.suspended) {
+                if (!ownership.OwnsEc() && ownership.TryAcquire("SERVICE")) {
+                    SyncEngineSecurityMetadata(*engine, model, transport, config, ownership);
+                    if (transport && transport->Tier() == tpfan::TransportTier::DirectEc) {
+                        watchdog.Start(model.fanCount, model.id, true);
+                        engine->SetRequireWatchdogForDirectEc(true);
+                    }
+                    EmitDebugTrace(&logger, "Service acquired EC ownership.");
+                }
+                if (watchdog.IsAlive()) {
+                    watchdog.Pulse();
+                }
+                engine->SetWatchdogAlive(watchdog.IsAlive());
                 engine->StepCycle(CurrentTimestampString());
                 FlushEngineLogsToDisk(*engine, logger, config);
             }
@@ -544,18 +716,19 @@ void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR* /*argv*/) {
         EmitDebugTrace(&logger, "Windows Service stopping -> restoring BIOS (0x80) control.");
         gCrashSafePhysicalTransport.store(nullptr, std::memory_order_release);
         if (transport) {
-            transport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) {
-                transport->WriteFanLevel(1, 0x80);
-            }
+            RestoreTransportBiosControl(transport, model.fanCount);
             transport->Shutdown();
         }
+        watchdog.StopCleanly();
+        ownership.Release();
         FlushEngineLogsToDisk(*engine, logger, config);
         gSvc.logger = nullptr;
         gSvc.config = nullptr;
         gSvc.model = nullptr;
         gSvc.transport = nullptr;
         gSvc.engine = nullptr;
+        gSvc.ownership = nullptr;
+        gSvc.watchdog = nullptr;
     }
 
     CloseHandle(gSvc.stopEvent);
@@ -570,9 +743,13 @@ int InstallWindowsService(bool quiet, HWND owner = nullptr) {
         if (!quiet) MessageBoxW(owner, L"Administrator rights required to install or update the Windows service.", L"TPFanCtrl3", MB_ICONERROR);
         return static_cast<int>(err);
     }
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    std::wstring cmd = std::wstring(L"\"") + exePath + L"\" -s";
+    wchar_t exePath[1024]{};
+    const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, 1024);
+    if (exeLen == 0 || exeLen >= 1024) {
+        CloseServiceHandle(scm);
+        return ERROR_FILENAME_EXCED_RANGE;
+    }
+    std::wstring cmd = std::wstring(L"\"") + std::wstring(exePath, exeLen) + L"\" -s";
     SC_HANDLE svc = CreateServiceW(
         scm, kServiceName, L"TPFanCtrl3 ThinkPad Fan Control",
         SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
@@ -677,6 +854,28 @@ int UninstallWindowsService(bool quiet, HWND owner = nullptr) {
     return static_cast<int>(resErr);
 }
 
+void WriteStdoutBestEffort(const std::string& text) {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!hOut || hOut == INVALID_HANDLE_VALUE) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+        }
+    }
+    if (hOut && hOut != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        std::string line = text;
+        if (line.empty() || line.back() != '\n') line.push_back('\n');
+        WriteFile(hOut, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    }
+}
+
+struct AsyncUpdateResult {
+    bool interactive = false;
+    bool ok = false;
+    tpfan::ReleaseInfo info;
+    std::string error;
+};
+
 // =============================================================================
 // DESKTOP TRAY & DIRECT2D CONSOLE RUNTIME
 // =============================================================================
@@ -688,12 +887,17 @@ struct AppRuntime {
     UINT taskbarCreatedMsg = 0;
 
     tpfan::FileLogger logger{"."};
+    tpfan::HostHardwareInfo hwInfo;
     tpfan::AppConfig config;
     tpfan::ThinkPadModelProfile model;
     std::shared_ptr<tpfan::IEcTransport> transport;
     std::shared_ptr<tpfan::IEcTransport> realTransport;
     std::shared_ptr<tpfan::VirtualEcTransport> sandboxTransport;
     std::unique_ptr<tpfan::SmartCurveEngine> engine;
+    tpfan::EcOwnershipGuard ecOwnership;
+    tpfan::WatchdogController watchdog;
+    tpfan::ModernStandbyMonitor standbyMonitor;
+    tpfan::ControlPipeServer pipeServer;
     tpfan::TrayIconHost tray;
     tpfan::ModernConsoleWindow modernWnd;
     tpfan::ClassicDialogWindow classicWnd;
@@ -701,6 +905,7 @@ struct AppRuntime {
     tpfan::UiStyle lastFullUiStyle_ = tpfan::UiStyle::ModernDark;
     bool windowVisible = true;
     bool suspended = false;
+    bool displayOffStandby = false;
     bool hotkeysRegistered = false;
     bool shutdownDone = false;
 
@@ -709,7 +914,23 @@ struct AppRuntime {
     int prevFan1Ctrl = -1;
     int prevReadErrors = 0;
 
+    // W9.1 Per-App auto profile tracking
+    bool appRuleActive = false;
+    std::string activeRuleName;
+    tpfan::FanMode preRuleMode = tpfan::FanMode::Smart;
+    tpfan::ThermalProfileKind preRuleProfile = tpfan::ThermalProfileKind::Balanced;
+    int appRuleTick = 0;
+
+    std::shared_ptr<std::atomic<bool>> aliveFlag = std::make_shared<std::atomic<bool>>(true);
+    std::atomic<bool> updateCheckInFlight{false};
+
+    bool configDirty = true;
+    tpfan::ValidationReport cachedValidation;
+    std::string cachedIniText;
+    void MarkConfigDirty() { configDirty = true; }
+
     ~AppRuntime() {
+        aliveFlag->store(false, std::memory_order_release);
         SafeShutdown();
         if (msgHostHwnd) {
             DestroyWindow(msgHostHwnd);
@@ -719,6 +940,12 @@ struct AppRuntime {
             CloseHandle(singleMutex);
             singleMutex = nullptr;
         }
+    }
+
+    HWND ActiveUiHwnd() const {
+        if (config.uiStyle == tpfan::UiStyle::ClassicDialog) return classicWnd.Hwnd();
+        if (config.uiStyle == tpfan::UiStyle::MiniHud) return miniHudWnd.Hwnd();
+        return modernWnd.Hwnd();
     }
 
     void ApplyHotkeysFromConfig() {
@@ -731,19 +958,29 @@ struct AppRuntime {
         }
         if (config.hotkeys) {
             bool anyReg = false;
-            anyReg = RegisterHotKey(msgHostHwnd, 1, MOD_CONTROL | MOD_SHIFT, 'B') || anyReg;
-            anyReg = RegisterHotKey(msgHostHwnd, 2, MOD_CONTROL | MOD_SHIFT, 'S') || anyReg;
-            anyReg = RegisterHotKey(msgHostHwnd, 3, MOD_CONTROL | MOD_SHIFT, 'M') || anyReg;
-            anyReg = RegisterHotKey(msgHostHwnd, 4, MOD_CONTROL | MOD_SHIFT, '1') || anyReg;
-            anyReg = RegisterHotKey(msgHostHwnd, 5, MOD_CONTROL | MOD_SHIFT, '2') || anyReg;
+            auto regParsed = [&](int id, const std::string& spec, UINT defMod, UINT defVk) {
+                const auto parsed = tpfan::ParseHotkeySpec(spec);
+                UINT mod = defMod;
+                UINT vk = defVk;
+                if (parsed.valid) {
+                    mod = 0;
+                    if (parsed.ctrl) mod |= MOD_CONTROL;
+                    if (parsed.alt) mod |= MOD_ALT;
+                    if (parsed.shift) mod |= MOD_SHIFT;
+                    if (parsed.win) mod |= MOD_WIN;
+                    vk = parsed.vkCode;
+                }
+                if (RegisterHotKey(msgHostHwnd, id, mod | MOD_NOREPEAT, vk)) {
+                    anyReg = true;
+                }
+            };
+            regParsed(1, config.hotkeyBios, MOD_CONTROL | MOD_ALT, 'B');
+            regParsed(2, config.hotkeySmart, MOD_CONTROL | MOD_ALT, 'S');
+            regParsed(3, config.hotkeyManual, MOD_CONTROL | MOD_ALT, 'M');
+            regParsed(4, config.hotkeyHud, MOD_CONTROL | MOD_ALT, 'H');
+            regParsed(5, config.hotkeyQuiet, MOD_CONTROL | MOD_ALT, 'Q');
             hotkeysRegistered = anyReg;
         }
-    }
-
-    HWND ActiveUiHwnd() const {
-        if (config.uiStyle == tpfan::UiStyle::ClassicDialog) return classicWnd.Hwnd();
-        if (config.uiStyle == tpfan::UiStyle::MiniHud) return miniHudWnd.Hwnd();
-        return modernWnd.Hwnd();
     }
 
     void RefreshHostStatus() {
@@ -753,6 +990,31 @@ struct AppRuntime {
         if (engine) {
             engine->SetHostStatus(IsProcessElevated(), svcInstalled, svcRunning);
         }
+    }
+
+    void RefreshWatchdogAndSecurityState() {
+        if (!engine) return;
+        SyncEngineSecurityMetadata(*engine, model, transport, config, ecOwnership);
+        const bool isDirect = transport && (transport->Tier() == tpfan::TransportTier::DirectEc) && ecOwnership.OwnsEc();
+        if (isDirect) {
+            if (!watchdog.IsAlive()) {
+                watchdog.Start(model.fanCount, model.id, false);
+            }
+            engine->SetRequireWatchdogForDirectEc(true);
+            engine->SetWatchdogAlive(watchdog.IsAlive());
+        } else {
+            if (watchdog.IsAlive()) {
+                watchdog.StopCleanly();
+            }
+            engine->SetRequireWatchdogForDirectEc(false);
+            engine->SetWatchdogAlive(false);
+        }
+    }
+
+    void RefreshStandbyAndConflicts() {
+        if (!engine) return;
+        const std::string conflicts = tpfan::ScanThermalServiceConflicts();
+        engine->SetModernStandbyStatus(standbyMonitor.IsAttached(), conflicts);
     }
 
     void ApplyTimersFromConfig() {
@@ -821,6 +1083,9 @@ struct AppRuntime {
     void AutoSaveIni() {
         const std::wstring iniPath = GetExeDirectoryW() + L"\\TPFanControl.ini";
         const std::string content = tpfan::IniConfig::Serialize(config, &model);
+        cachedIniText = content;
+        cachedValidation = tpfan::IniConfig::Validate(config, &model);
+        configDirty = false;
         if (AtomicWriteIniFile(iniPath, content)) {
             if (engine) {
                 engine->SetLastSavedIniTime(CurrentTimestampString());
@@ -829,17 +1094,21 @@ struct AppRuntime {
     }
 
     void SyncAllViews() {
+        if (!engine) return;
         FlushEngineLogsToDisk(*engine, logger, config);
         RefreshHostStatus();
         CheckAlertsAndBeep();
         const auto& snap = engine->Snapshot();
-        const auto report = tpfan::IniConfig::Validate(config, &model);
-        const std::string iniText = tpfan::IniConfig::Serialize(config, &model);
+        if (configDirty || cachedIniText.empty()) {
+            cachedValidation = tpfan::IniConfig::Validate(config, &model);
+            cachedIniText = tpfan::IniConfig::Serialize(config, &model);
+            configDirty = false;
+        }
 
-        modernWnd.SyncFromState(snap, config, model, report, iniText);
+        modernWnd.SyncFromState(snap, config, model, cachedValidation, cachedIniText);
         classicWnd.SyncFromState(snap, config, model);
         miniHudWnd.SyncFromState(snap, config, model);
-        tray.Update(snap, config);
+        tray.Update(snap, config, model.maxSafeRpm1);
     }
 
     void ApplyVisibility() {
@@ -860,13 +1129,437 @@ struct AppRuntime {
         ShellExecuteW(ActiveUiHwnd(), L"explore", GetExeDirectoryW().c_str(), nullptr, nullptr, SW_SHOW);
     }
 
+    void EvaluatePerAppProcessRules() {
+        if (!engine || config.appRules.empty()) {
+            if (appRuleActive) {
+                appRuleActive = false;
+                activeRuleName.clear();
+                engine->SetActiveProcessRule("");
+            }
+            return;
+        }
+        if (engine->Snapshot().calibrationActive) return;
+
+        // Throttle Toolhelp snapshots to every >= ~10 s
+        ++appRuleTick;
+        const int intervalCycles = std::max(1, 10 / std::max(1, config.cycleSeconds));
+        if (appRuleTick < intervalCycles) return;
+        appRuleTick = 0;
+
+        const auto parsedRules = tpfan::ParseProcessRules(config.appRules);
+        if (parsedRules.empty()) return;
+
+        const auto running = tpfan::EnumerateRunningProcessNamesLower();
+        std::string matchedExe;
+        std::string matchedAction;
+        for (const auto& r : parsedRules) {
+            for (const auto& proc : running) {
+                if (proc == r.exeNameLower) {
+                    matchedExe = r.exeNameLower;
+                    matchedAction = r.targetAction;
+                    break;
+                }
+            }
+            if (!matchedAction.empty()) break;
+        }
+
+        if (!matchedAction.empty()) {
+            const std::string label = matchedExe + " -> " + matchedAction;
+            if (!appRuleActive || activeRuleName != label) {
+                if (!appRuleActive) {
+                    preRuleMode = engine->Snapshot().currentMode;
+                    preRuleProfile = config.thermalProfile;
+                }
+                appRuleActive = true;
+                activeRuleName = label;
+                if (matchedAction == "whisper") {
+                    tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Whisper);
+                    MarkConfigDirty();
+                    engine->UpdateConfig(config);
+                    engine->SetMode(tpfan::FanMode::Smart);
+                    engine->SetSmartProfile(0);
+                } else if (matchedAction == "balanced") {
+                    tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Balanced);
+                    MarkConfigDirty();
+                    engine->UpdateConfig(config);
+                    engine->SetMode(tpfan::FanMode::Smart);
+                    engine->SetSmartProfile(0);
+                } else if (matchedAction == "performance") {
+                    tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Performance);
+                    MarkConfigDirty();
+                    engine->UpdateConfig(config);
+                    engine->SetMode(tpfan::FanMode::Smart);
+                    engine->SetSmartProfile(0);
+                } else if (matchedAction == "bios") {
+                    engine->SetMode(tpfan::FanMode::Bios);
+                } else if (matchedAction == "smart") {
+                    engine->SetMode(tpfan::FanMode::Smart);
+                } else if (matchedAction == "manual") {
+                    engine->SetMode(tpfan::FanMode::Manual);
+                }
+                engine->SetActiveProcessRule(label);
+            }
+        } else if (appRuleActive) {
+            appRuleActive = false;
+            activeRuleName.clear();
+            tpfan::ModelDatabase::SwitchThermalProfile(config, model, preRuleProfile);
+            MarkConfigDirty();
+            engine->UpdateConfig(config);
+            engine->SetMode(preRuleMode);
+            engine->SetActiveProcessRule("");
+        }
+    }
+
+    void RunEcDiagnosticsReportFlow() {
+        HWND owner = ActiveUiHwnd() ? ActiveUiHwnd() : msgHostHwnd;
+        const int proceed = MessageBoxW(
+            owner,
+            L"TPFanCtrl3 will read EC thermal/fan registers and generate a text diagnostic file next to TPFanCtrl3.exe.\n\n"
+            L"SKU/serial values are redacted after 4 characters and no personal filenames or IP addresses are collected.\n\n"
+            L"Proceed with read-only EC probe?",
+            L"Report My ThinkPad — EC Diagnostics",
+            MB_YESNO | MB_ICONQUESTION);
+        if (proceed != IDYES) return;
+
+        tpfan::EcReportInput in;
+        in.appVersion = tpfan::kAppVersion;
+        in.modelId = model.id;
+        in.modelName = model.modelName;
+        in.smbios = hwInfo.smbiosVersion;
+        in.sku = tpfan::RedactSerial(hwInfo.systemSku);
+        in.cpu = hwInfo.cpuBrand;
+        QueryBiosEcWindowsMetadata(in.biosVersion, in.ecVersion, in.windowsBuild);
+        in.generatedUtc = CurrentUtcIsoTimestamp();
+        in.sensorNames = config.sensorNames;
+
+        if (auto ec = std::dynamic_pointer_cast<tpfan::DynamicEcPortTransport>(realTransport)) {
+            in.pawnioVersion = ec->PawnIoVersionString();
+            in.transportLabel = ec->Name();
+            in.sample.ctrlPort = ec->ActualCtrlPort();
+            in.sample.dataPort = ec->ActualDataPort();
+
+            std::array<uint8_t, 256> tmp{};
+            bool allZero = true;
+            tpfan::EcRawState raw{};
+            if (ec->ReadTelemetry(raw) && raw.valid) {
+                in.sample.readable = true;
+                in.sample.temps = raw.rawSensors;
+            }
+            const auto memMap = ec->MemoryMap();
+            if (ec->DumpEcRange(memMap.fanCtrlReg, 1, tmp, allZero)) {
+                in.sample.fanCtrlReg = tmp[memMap.fanCtrlReg];
+                in.sample.readable = true;
+            } else {
+                in.sample.fanCtrlReg = engine ? engine->Snapshot().fan1Ctrl : 0x80;
+            }
+            if (ec->DumpEcRange(memMap.fanSwitchReg, 1, tmp, allZero)) {
+                in.sample.fanSwitchReg = tmp[memMap.fanSwitchReg];
+            }
+            if (ec->DumpEcRange(memMap.fanSpeedLowReg, 2, tmp, allZero)) {
+                in.sample.tachLo = tmp[memMap.fanSpeedLowReg];
+                in.sample.tachHi = tmp[static_cast<size_t>(memMap.fanSpeedLowReg + 1)];
+            }
+            if (ec->DumpEcRange(0x93, 3, tmp, allZero)) {
+                in.sample.reg93 = tmp[0x93];
+                in.sample.reg95 = tmp[0x95];
+            }
+
+            const int fullConfirm = MessageBoxW(
+                owner,
+                L"Include a full 0x00-0xFF EC register scan?\n\n"
+                L"Caution: Reading all 256 EC registers touches reserved vendor offsets which may briefly stall or have side effects on unverified firmware.\n"
+                L"Choose No unless a GitHub issue maintainer requested a full dump.",
+                L"Optional Full 256-Byte EC Scan",
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+            if (fullConfirm == IDYES) {
+                bool scanAllZero = true;
+                if (ec->DumpEcRange(0x00, 0, in.fullScan, scanAllZero)) {
+                    in.includeFullScan = !scanAllZero;
+                }
+            }
+        } else {
+            in.pawnioVersion = "not installed";
+            in.transportLabel = transport ? transport->Name() : "(none)";
+            const auto& snap = engine->Snapshot();
+            in.sample.ctrlPort = snap.activeCtrlPort;
+            in.sample.dataPort = snap.activeDataPort;
+            in.sample.fanCtrlReg = snap.fan1Ctrl;
+            in.sample.readable = (snap.sensors[0].rawTempC > 0);
+            for (size_t i = 0; i < 12; ++i) {
+                in.sample.temps[i] = snap.sensors[i].rawTempC;
+            }
+        }
+
+        const std::string reportText = tpfan::BuildReportText(in);
+        const std::wstring fileName = L"TPFanCtrl3-ECREPORT-" + CurrentReportFileStamp() + L".txt";
+        const std::wstring fullPath = GetExeDirectoryW() + L"\\" + fileName;
+        if (!WriteFileUtf8(fullPath, reportText)) {
+            MessageBoxW(owner, L"Failed to write diagnostic report file.", L"TPFanCtrl3", MB_ICONERROR);
+            return;
+        }
+
+        const std::string issueUrl = tpfan::BuildIssueUrl(in, reportText);
+        const std::wstring msg =
+            L"EC diagnostic report saved:\n" + fullPath + L"\n\n"
+            L"Click YES to open the pre-filled GitHub issue template in your browser.\n"
+            L"Click NO to open the folder containing the report file.\n"
+            L"Click CANCEL to close.";
+        const int action = MessageBoxW(owner, msg.c_str(), L"EC Report Ready", MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (action == IDYES) {
+            CopyTextToClipboardW(owner, Utf8ToWide(reportText));
+            ShellExecuteW(owner, L"open", Utf8ToWide(issueUrl).c_str(), nullptr, nullptr, SW_SHOW);
+        } else if (action == IDNO) {
+            ShellExecuteW(owner, L"explore", GetExeDirectoryW().c_str(), nullptr, nullptr, SW_SHOW);
+        }
+    }
+
+    bool RunWizardFlow(bool isFirstRun) {
+        tpfan::SetupWizardInput wizIn;
+        wizIn.model = model;
+        wizIn.config = config;
+
+        const auto map = tpfan::GetMemoryMapForProfile(model);
+        wizIn.layoutVerdict = tpfan::LayoutLabel(map.layout);
+        if (auto ec = std::dynamic_pointer_cast<tpfan::DynamicEcPortTransport>(realTransport)) {
+            wizIn.pawnioPresent = (ec->PawnIoVersionString() != "not installed");
+            wizIn.pawnioStatus = ec->PawnIoVersionString();
+        }
+        wizIn.watchdogAlive = watchdog.IsAlive();
+
+        auto probeEc = std::dynamic_pointer_cast<tpfan::DynamicEcPortTransport>(realTransport);
+        const auto res = tpfan::RunSetupWizardModal(hInstance, ActiveUiHwnd(), wizIn, probeEc);
+
+        // Refresh transport/watchdog cleanly in case PawnIO was installed in step 2.
+        if (probeEc && probeEc->SupportsRawEcWrite() && transport != probeEc) {
+            realTransport = probeEc;
+            transport = realTransport;
+            if (engine) engine->SetTransport(transport, false);
+        }
+        RefreshWatchdogAndSecurityState();
+
+        if (!res.completed) {
+            if (isFirstRun) {
+                AutoSaveIni();
+            }
+            return false;
+        }
+
+        if (!model.verified) {
+            config.allowUnverifiedWrites = res.allowUnverifiedWrites;
+        }
+        if (config.modelProfileId == model.id) {
+            tpfan::ModelDatabase::SwitchThermalProfile(config, model, res.selectedProfile);
+        } else {
+            tpfan::ModelDatabase::ApplyModelPreset(config, model, res.selectedProfile);
+        }
+        config.startMinimized = !res.openConsole;
+        if (res.startWithWindows != tpfan::IsAutoStartEnabled()) {
+            tpfan::SetAutoStart(res.startWithWindows, ActiveUiHwnd());
+        }
+        config.startWithWindows = tpfan::IsAutoStartEnabled();
+        MarkConfigDirty();
+        if (engine) {
+            engine->UpdateConfig(config);
+            RefreshWatchdogAndSecurityState();
+            engine->StepCycle(CurrentTimestampString());
+        }
+        AutoSaveIni();
+        windowVisible = res.openConsole;
+        ApplyVisibility();
+        SyncAllViews();
+        return true;
+    }
+
+    void StartAsyncUpdateCheck(bool interactive) {
+        if (updateCheckInFlight.exchange(true, std::memory_order_acq_rel)) {
+            return;
+        }
+        HWND hwnd = msgHostHwnd;
+        auto alive = aliveFlag;
+        const std::string curVer = tpfan::kAppVersion;
+        std::thread([hwnd, alive, curVer, interactive]() {
+            auto* res = new AsyncUpdateResult();
+            res->interactive = interactive;
+            res->ok = tpfan::FetchLatestRelease(curVer, res->info, res->error);
+            if (!alive->load(std::memory_order_acquire) || !hwnd ||
+                !PostMessageW(hwnd, WM_APP_UPDATE_READY, 0, reinterpret_cast<LPARAM>(res))) {
+                delete res;
+            }
+        }).detach();
+    }
+
+    void HandleUpdateReady(AsyncUpdateResult* res) {
+        updateCheckInFlight.store(false, std::memory_order_release);
+        if (!res) return;
+        std::unique_ptr<AsyncUpdateResult> guard(res);
+        HWND owner = ActiveUiHwnd() ? ActiveUiHwnd() : msgHostHwnd;
+
+        if (!res->ok || !res->info.valid) {
+            if (res->interactive) {
+                MessageBoxW(
+                    owner,
+                    Utf8ToWide("Update check failed: " + (res->error.empty() ? "No response from GitHub." : res->error)).c_str(),
+                    L"TPFanCtrl3 Updates",
+                    MB_ICONWARNING);
+            }
+            return;
+        }
+
+        const int cmp = tpfan::CompareSemver(res->info.version, tpfan::kAppVersion);
+        if (cmp <= 0) {
+            if (res->interactive) {
+                const std::string msg = "TPFanCtrl3 v" + std::string(tpfan::kAppVersion) +
+                                        " is already up to date (latest release: " + res->info.tagName + ").";
+                MessageBoxW(owner, Utf8ToWide(msg).c_str(), L"TPFanCtrl3 Updates", MB_ICONINFORMATION);
+            }
+            return;
+        }
+
+        std::string prompt =
+            "A newer release of TPFanCtrl3 is available: " + res->info.tagName +
+            " (current: " + std::string(tpfan::kAppVersion) + ").\n\n" +
+            (res->info.bodyExcerpt.empty() ? "" : (res->info.bodyExcerpt + "\n\n")) +
+            "Asset: " + (res->info.preferredAssetName.empty() ? "(release page)" : res->info.preferredAssetName) + "\n\n"
+            "YES = Download to %TEMP% and verify SHA-256 / Authenticode signature\n"
+            "NO  = Open GitHub release page in browser\n"
+            "CANCEL = Dismiss";
+        const int choice = MessageBoxW(owner, Utf8ToWide(prompt).c_str(), L"TPFanCtrl3 Update Available", MB_YESNOCANCEL | MB_ICONINFORMATION);
+        if (choice == IDNO && !res->info.htmlUrl.empty()) {
+            ShellExecuteW(owner, L"open", Utf8ToWide(res->info.htmlUrl).c_str(), nullptr, nullptr, SW_SHOW);
+        } else if (choice == IDYES) {
+            if (res->info.preferredAssetUrl.empty()) {
+                if (!res->info.htmlUrl.empty()) {
+                    ShellExecuteW(owner, L"open", Utf8ToWide(res->info.htmlUrl).c_str(), nullptr, nullptr, SW_SHOW);
+                }
+                return;
+            }
+            wchar_t tempDir[1024]{};
+            const DWORD tempLen = GetTempPathW(1024, tempDir);
+            if (tempLen == 0 || tempLen >= 1024) {
+                MessageBoxW(owner, L"Unable to resolve %TEMP% directory path.", L"TPFanCtrl3 Update Error", MB_ICONERROR);
+                return;
+            }
+            const std::wstring destW = std::wstring(tempDir, tempLen) + Utf8ToWide(res->info.preferredAssetName);
+            bool signedValid = false;
+            std::string status;
+            if (!tpfan::DownloadAndVerifyReleaseAsset(res->info, tpfan::kAppVersion, WideToUtf8(destW), signedValid, status)) {
+                MessageBoxW(owner, Utf8ToWide("Download/verification failed:\n" + status).c_str(), L"TPFanCtrl3 Update Error", MB_ICONERROR);
+                return;
+            }
+            if (!signedValid) {
+                const int consent = MessageBoxW(
+                    owner,
+                    Utf8ToWide(status + "\n\nThe downloaded binary has no valid Authenticode signature. Reveal file in Explorer anyway?").c_str(),
+                    L"Unsigned Download Warning",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+                if (consent != IDYES) return;
+            } else {
+                MessageBoxW(owner, Utf8ToWide(status + "\n\nSaved to:\n" + WideToUtf8(destW)).c_str(),
+                            L"Verified Update Ready", MB_ICONINFORMATION);
+            }
+            ShellExecuteW(owner, L"open", L"explorer.exe", (L"/select,\"" + destW + L"\"").c_str(), nullptr, SW_SHOW);
+        }
+    }
+
+    std::string HandleControlPipeCommand(const std::string& rawCmd) {
+        if (!engine) return "ERROR: engine unavailable";
+        std::string cmd = LowerAscii(rawCmd);
+        while (!cmd.empty() && (cmd.back() == '\r' || cmd.back() == '\n' || cmd.back() == ' ')) {
+            cmd.pop_back();
+        }
+
+        if (cmd == "--status") {
+            const auto& s = engine->Snapshot();
+            std::ostringstream oss;
+            oss << "OK: mode=" << (s.currentMode == tpfan::FanMode::Bios ? "bios" :
+                                   (s.currentMode == tpfan::FanMode::Smart ? "smart" : "manual"))
+                << " max_c=" << s.maxTempC
+                << " f1_rpm=" << s.fan1Rpm
+                << " f2_rpm=" << s.fan2Rpm
+                << " ctrl=0x" << std::hex << static_cast<int>(s.fan1Ctrl) << std::dec
+                << " verified=" << (s.modelVerified ? "1" : "0")
+                << " owner=" << s.controlOwner
+                << " watchdog=" << (s.watchdogAlive ? "ALIVE" : "OFF");
+            return oss.str();
+        }
+
+        auto startsWith = [&](const std::string& pfx) -> bool {
+            return cmd.size() >= pfx.size() && cmd.compare(0, pfx.size(), pfx) == 0;
+        };
+
+        if (startsWith("--set-mode ")) {
+            const std::string arg = cmd.substr(11);
+            if (arg == "bios") engine->SetMode(tpfan::FanMode::Bios);
+            else if (arg == "smart") engine->SetMode(tpfan::FanMode::Smart);
+            else if (arg == "manual") engine->SetMode(tpfan::FanMode::Manual);
+            else return "ERROR: invalid mode (use bios|smart|manual)";
+        } else if (startsWith("--set-level ")) {
+            if (!model.verified && !config.allowUnverifiedWrites) {
+                return "ERROR: model unverified (read-only)";
+            }
+            const std::string arg = cmd.substr(12);
+            int lvl = 0;
+            const auto [ptr, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), lvl);
+            if (ec != std::errc{} || ptr != arg.data() + arg.size()) {
+                return "ERROR: non-numeric fan level";
+            }
+            if (!tpfan::IsWritableFanLevel(lvl)) {
+                return "ERROR: fan level outside allowlist {0..7, 64, 128}";
+            }
+            engine->SetManualLevel(lvl);
+            engine->SetMode(tpfan::FanMode::Manual);
+            config.manFanSpeed = engine->Snapshot().manualSpeedFan1;
+            config.manFanSpeed2 = engine->Snapshot().manualSpeedFan2;
+            MarkConfigDirty();
+        } else if (startsWith("--set-profile ")) {
+            const std::string arg = cmd.substr(14);
+            if (arg == "whisper") tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Whisper);
+            else if (arg == "balanced") tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Balanced);
+            else if (arg == "performance") tpfan::ModelDatabase::SwitchThermalProfile(config, model, tpfan::ThermalProfileKind::Performance);
+            else return "ERROR: invalid profile (use whisper|balanced|performance)";
+            MarkConfigDirty();
+            engine->UpdateConfig(config);
+            engine->SetMode(tpfan::FanMode::Smart);
+            engine->SetSmartProfile(0);
+        } else if (startsWith("--quiet-timer ")) {
+            const std::string arg = cmd.substr(14);
+            int mins = 0;
+            const auto [ptr, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), mins);
+            if (ec != std::errc{} || ptr != arg.data() + arg.size()) {
+                return "ERROR: non-numeric minutes";
+            }
+            if (mins < 0 || mins > 240) return "ERROR: quiet timer must be 0..240 minutes";
+            engine->StartQuietTimer(mins);
+            config.quietTimerMins = mins;
+            MarkConfigDirty();
+        } else {
+            return "ERROR: unsupported pipe command";
+        }
+
+        AutoSaveIni();
+        engine->StepCycle(CurrentTimestampString());
+        SyncAllViews();
+        return "OK";
+    }
+
+    void TakeControlFromService() {
+        HWND owner = ActiveUiHwnd() ? ActiveUiHwnd() : msgHostHwnd;
+        StopWindowsService(owner);
+        for (int i = 0; i < 10; ++i) {
+            if (ecOwnership.TryAcquire("GUI")) break;
+            Sleep(200);
+        }
+        RefreshWatchdogAndSecurityState();
+        if (engine) {
+            engine->StepCycle(CurrentTimestampString());
+        }
+        SyncAllViews();
+    }
+
     void ReprobeTransports() {
         gCrashSafePhysicalTransport.store(nullptr, std::memory_order_release);
         if (realTransport) {
-            realTransport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) {
-                realTransport->WriteFanLevel(1, 0x80);
-            }
+            RestoreTransportBiosControl(realTransport, model.fanCount);
             realTransport->Shutdown();
         }
         realTransport = CreateBestTransportForConfig(config, model, logger);
@@ -875,6 +1568,8 @@ struct AppRuntime {
         gCrashSafePhysicalTransport.store(realTransport.get(), std::memory_order_release);
         if (engine) {
             engine->SetTransport(transport, false);
+            RefreshWatchdogAndSecurityState();
+            RefreshStandbyAndConflicts();
             if (transport && transport->Tier() != tpfan::TransportTier::VirtualDryRun) {
                 engine->SetMode(engine->Snapshot().currentMode);
             }
@@ -886,18 +1581,17 @@ struct AppRuntime {
     void RestartElevated() {
         if (IsProcessElevated()) return;
         AutoSaveIni();
-        wchar_t exePath[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        wchar_t exePath[1024]{};
+        const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, 1024);
+        if (exeLen == 0 || exeLen >= 1024) return;
 
         gCrashSafePhysicalTransport.store(nullptr, std::memory_order_release);
-        if (transport) {
-            transport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) transport->WriteFanLevel(1, 0x80);
-        }
+        RestoreTransportBiosControl(transport, model.fanCount);
         if (realTransport && realTransport != transport) {
-            realTransport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) realTransport->WriteFanLevel(1, 0x80);
+            RestoreTransportBiosControl(realTransport, model.fanCount);
         }
+        watchdog.StopCleanly();
+        ecOwnership.Release();
         if (singleMutex) {
             CloseHandle(singleMutex);
             singleMutex = nullptr;
@@ -915,10 +1609,11 @@ struct AppRuntime {
             return;
         }
 
-        // User cancelled UAC or launch failed -> cleanly re-acquire mutex & resume
         bool already = false;
         singleMutex = AcquireSingleInstanceMutex(already);
+        ecOwnership.TryAcquire("GUI");
         gCrashSafePhysicalTransport.store(realTransport.get(), std::memory_order_release);
+        RefreshWatchdogAndSecurityState();
         if (engine) {
             engine->SetMode(engine->Snapshot().currentMode);
             engine->StepCycle(CurrentTimestampString());
@@ -951,13 +1646,13 @@ struct AppRuntime {
             if (choice != IDYES) return;
         }
 
-        wchar_t filePath[MAX_PATH] = L"TPFanControl.ini";
+        wchar_t filePath[1024] = L"TPFanControl.ini";
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = ActiveUiHwnd();
         ofn.lpstrFilter = L"INI Configuration (*.ini)\0*.ini\0All Files (*.*)\0*.*\0";
         ofn.lpstrFile = filePath;
-        ofn.nMaxFile = MAX_PATH;
+        ofn.nMaxFile = 1024;
         ofn.lpstrDefExt = L"ini";
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
 
@@ -978,20 +1673,21 @@ struct AppRuntime {
         shutdownDone = true;
         gAppExiting.store(true, std::memory_order_release);
         gCrashSafePhysicalTransport.store(nullptr, std::memory_order_release);
+
+        pipeServer.Stop();
+        standbyMonitor.Detach();
+
         if (transport) {
-            transport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) {
-                transport->WriteFanLevel(1, 0x80);
-            }
+            RestoreTransportBiosControl(transport, model.fanCount);
             transport->Shutdown();
         }
         if (realTransport && realTransport != transport) {
-            realTransport->WriteFanLevel(0, 0x80);
-            if (model.fanCount >= 2) {
-                realTransport->WriteFanLevel(1, 0x80);
-            }
+            RestoreTransportBiosControl(realTransport, model.fanCount);
             realTransport->Shutdown();
         }
+        watchdog.StopCleanly();
+        ecOwnership.Release();
+
         if (engine) {
             FlushEngineLogsToDisk(*engine, logger, config);
         }
@@ -1026,56 +1722,117 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     switch (msg) {
+        case WM_APP_PIPE_CMD:
+            app->pipeServer.ProcessPendingOnUiThread();
+            return 0;
+
+        case WM_APP_UPDATE_READY:
+            app->HandleUpdateReady(reinterpret_cast<AsyncUpdateResult*>(lp));
+            return 0;
+
         case WM_TIMER:
             if (wp == kTimerCycleId) {
-                if (!app->suspended) {
+                if (!app->suspended && !app->displayOffStandby) {
+                    if (app->watchdog.IsAlive()) {
+                        app->watchdog.Pulse();
+                    }
+                    app->engine->SetWatchdogAlive(app->watchdog.IsAlive());
+                    app->EvaluatePerAppProcessRules();
                     app->engine->StepCycle(CurrentTimestampString());
+                    if (app->engine->HasCompletedCalibrationUpdate()) {
+                        auto cal = app->engine->ConsumeCompletedCalibration();
+                        app->config.calibratedRpm1 = cal.first;
+                        app->config.calibratedRpm2 = cal.second;
+                        app->engine->UpdateConfig(app->config);
+                        app->AutoSaveIni();
+                    }
                     app->SyncAllViews();
                 }
             } else if (wp == kTimerIconId) {
-                app->tray.Update(app->engine->Snapshot(), app->config);
+                app->tray.Update(app->engine->Snapshot(), app->config, app->model.maxSafeRpm1);
             } else if (wp == kTimerReIconId) {
                 app->tray.RebuildOnTaskbarRestart();
-                app->tray.Update(app->engine->Snapshot(), app->config);
+                app->tray.Update(app->engine->Snapshot(), app->config, app->model.maxSafeRpm1);
             }
             return 0;
 
         case WM_HOTKEY:
             if (app->suspended) return 0;
             switch (wp) {
-                case 1: app->engine->SetMode(tpfan::FanMode::Bios); break;
-                case 2: app->engine->SetMode(tpfan::FanMode::Smart); break;
-                case 3: app->engine->SetMode(tpfan::FanMode::Manual); break;
-                case 4: app->engine->SetSmartProfile(0); break;
-                case 5: app->engine->SetSmartProfile(1); break;
-                default: break;
+                case 1:
+                    app->engine->SetMode(tpfan::FanMode::Bios);
+                    break;
+                case 2:
+                    if (app->engine->Snapshot().currentMode == tpfan::FanMode::Smart) {
+                        app->engine->SetSmartProfile(1 - app->engine->Snapshot().smartProfileIndex);
+                    } else {
+                        app->engine->SetMode(tpfan::FanMode::Smart);
+                    }
+                    break;
+                case 3:
+                    app->engine->SetMode(tpfan::FanMode::Manual);
+                    break;
+                case 4:
+                    if (app->config.uiStyle == tpfan::UiStyle::MiniHud) {
+                        app->config.uiStyle = app->lastFullUiStyle_;
+                    } else {
+                        app->lastFullUiStyle_ = app->config.uiStyle;
+                        app->config.uiStyle = tpfan::UiStyle::MiniHud;
+                    }
+                    app->engine->UpdateConfig(app->config);
+                    app->AutoSaveIni();
+                    app->windowVisible = true;
+                    app->ApplyVisibility();
+                    app->SyncAllViews();
+                    return 0;
+                case 5: {
+                    const int nextMins = (app->engine->Snapshot().quietTimerRemainingSec > 0) ? 0 : 15;
+                    app->engine->StartQuietTimer(nextMins);
+                    app->config.quietTimerMins = nextMins;
+                    app->AutoSaveIni();
+                    break;
+                }
+                default:
+                    break;
             }
             app->engine->StepCycle(CurrentTimestampString());
             app->SyncAllViews();
             return 0;
 
         case WM_POWERBROADCAST:
-            if (wp == PBT_POWERSETTINGCHANGE) {
+            if (wp == PBT_POWERSETTINGCHANGE && lp != 0) {
                 auto* pbs = reinterpret_cast<POWERBROADCAST_SETTING*>(lp);
-                if (pbs && pbs->PowerSetting == kGuidLidSwitchStateChange &&
-                    pbs->DataLength >= sizeof(BYTE)) {
+                if (pbs->PowerSetting == kGuidLidSwitchStateChange && pbs->DataLength >= sizeof(BYTE)) {
                     const BYTE state = pbs->Data[0];
                     app->engine->OnLidStateChanged(state == 0);
                     app->SyncAllViews();
+                } else if (pbs->PowerSetting == kGuidConsoleDisplayState && pbs->DataLength >= sizeof(DWORD) &&
+                           app->config.modernStandbyGuard) {
+                    const DWORD dispState = *reinterpret_cast<const DWORD*>(pbs->Data);
+                    if (dispState == 0) {
+                        if (!app->displayOffStandby) {
+                            app->displayOffStandby = true;
+                            RestoreTransportBiosControl(app->transport, app->model.fanCount);
+                            if (app->realTransport && app->realTransport != app->transport) {
+                                RestoreTransportBiosControl(app->realTransport, app->model.fanCount);
+                            }
+                            EmitDebugTrace(&app->logger, "S0ix display off -> restored BIOS (0x80) control.");
+                        }
+                    } else if (app->displayOffStandby) {
+                        app->displayOffStandby = false;
+                        if (!app->suspended) {
+                            app->engine->SetMode(app->engine->Snapshot().currentMode);
+                            app->engine->StepCycle(CurrentTimestampString());
+                            app->SyncAllViews();
+                        }
+                        EmitDebugTrace(&app->logger, "S0ix display active -> resumed fan curve.");
+                    }
                 }
             } else if (wp == PBT_APMSUSPEND) {
                 app->suspended = true;
-                if (app->transport) {
-                    app->transport->WriteFanLevel(0, 0x80);
-                    if (app->model.fanCount >= 2) {
-                        app->transport->WriteFanLevel(1, 0x80);
-                    }
-                }
+                RestoreTransportBiosControl(app->transport, app->model.fanCount);
                 if (app->realTransport && app->realTransport != app->transport) {
-                    app->realTransport->WriteFanLevel(0, 0x80);
-                    if (app->model.fanCount >= 2) {
-                        app->realTransport->WriteFanLevel(1, 0x80);
-                    }
+                    RestoreTransportBiosControl(app->realTransport, app->model.fanCount);
                 }
                 if (app->engine) {
                     FlushEngineLogsToDisk(*app->engine, app->logger, app->config);
@@ -1083,9 +1840,11 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 EmitDebugTrace(&app->logger, "Desktop PBT_APMSUSPEND -> restored BIOS (0x80) control.");
             } else if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
                 app->suspended = false;
+                app->displayOffStandby = false;
                 app->engine->SetMode(app->engine->Snapshot().currentMode);
                 if (app->engine->SetPowerSource(DetectAcPowerOnline(), app->model)) {
                     app->config = app->engine->Config();
+                    app->MarkConfigDirty();
                 }
                 app->engine->StepCycle(CurrentTimestampString());
                 app->SyncAllViews();
@@ -1093,6 +1852,7 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!app->suspended) {
                     if (app->engine->SetPowerSource(DetectAcPowerOnline(), app->model)) {
                         app->config = app->engine->Config();
+                        app->MarkConfigDirty();
                     }
                     app->engine->StepCycle(CurrentTimestampString());
                     app->SyncAllViews();
@@ -1156,6 +1916,50 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     break;
                 case IDM_TRAY_REPROBE:
                     app->ReprobeTransports();
+                    break;
+                case IDM_TRAY_REPORT:
+                    app->RunEcDiagnosticsReportFlow();
+                    break;
+                case IDM_TRAY_WIZARD:
+                    app->RunWizardFlow(false);
+                    break;
+                case IDM_TRAY_AUTOSTART:
+                    tpfan::SetAutoStart(!app->config.startWithWindows, app->ActiveUiHwnd());
+                    app->config.startWithWindows = tpfan::IsAutoStartEnabled();
+                    app->engine->UpdateConfig(app->config);
+                    app->AutoSaveIni();
+                    app->SyncAllViews();
+                    break;
+                case IDM_TRAY_CHECK_UPDATES:
+                    app->StartAsyncUpdateCheck(true);
+                    break;
+                case IDM_TRAY_CALIBRATE:
+                    if (app->engine->Snapshot().calibrationActive) {
+                        app->engine->AbortCalibration("Calibration aborted from tray.");
+                    } else {
+                        app->engine->StartCalibration();
+                    }
+                    app->engine->StepCycle(CurrentTimestampString());
+                    app->SyncAllViews();
+                    break;
+                case IDM_TRAY_QUIET_15:
+                case IDM_TRAY_QUIET_30:
+                case IDM_TRAY_QUIET_OFF: {
+                    const int mins = (LOWORD(wp) == IDM_TRAY_QUIET_15) ? 15 : ((LOWORD(wp) == IDM_TRAY_QUIET_30) ? 30 : 0);
+                    app->engine->StartQuietTimer(mins);
+                    app->config.quietTimerMins = mins;
+                    app->AutoSaveIni();
+                    app->engine->StepCycle(CurrentTimestampString());
+                    app->SyncAllViews();
+                    break;
+                }
+                case IDM_TRAY_ICON_MODE_0:
+                case IDM_TRAY_ICON_MODE_1:
+                case IDM_TRAY_ICON_MODE_2:
+                    app->config.trayIconMode = static_cast<int>(LOWORD(wp) - IDM_TRAY_ICON_MODE_0);
+                    app->engine->UpdateConfig(app->config);
+                    app->AutoSaveIni();
+                    app->SyncAllViews();
                     break;
                 case IDM_TRAY_BIOS:
                     app->engine->SetMode(tpfan::FanMode::Bios);
@@ -1225,9 +2029,70 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     const std::wstring args = cmdLine ? std::wstring(cmdLine) : std::wstring();
+
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> tokens;
+    if (argv && argc > 1) {
+        for (int i = 1; i < argc; ++i) {
+            tokens.emplace_back(argv[i]);
+        }
+        LocalFree(argv);
+    }
+
+    auto hasToken = [&](const wchar_t* tok) -> bool {
+        for (const auto& t : tokens) {
+            if (_wcsicmp(t.c_str(), tok) == 0) return true;
+        }
+        return false;
+    };
+    auto tokenValue = [&](const wchar_t* tok) -> std::wstring {
+        for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+            if (_wcsicmp(tokens[i].c_str(), tok) == 0) return tokens[i + 1];
+        }
+        return {};
+    };
+
+    // W0.4: Separate external watchdog child process mode
+    if (hasToken(L"--watchdog") || HasCliFlag(args, L'w')) {
+        const std::wstring pidStr = tokenValue(L"--pid");
+        const std::wstring fcStr = tokenValue(L"--fan-count");
+        const std::wstring profStr = tokenValue(L"--profile");
+        const unsigned long parentPid = pidStr.empty() ? 0UL : std::wcstoul(pidStr.c_str(), nullptr, 10);
+        const int fanCount = fcStr.empty() ? 1 : std::clamp(static_cast<int>(std::wcstol(fcStr.c_str(), nullptr, 10)), 1, 2);
+        const std::string modelId = profStr.empty() ? "p1-gen7-9-ultra" : WideToUtf8(profStr);
+        return tpfan::RunWatchdogProcess(parentPid, fanCount, modelId, WideToUtf8(GetExeDirectoryW()));
+    }
+
+    // W9.2: CLI Pipe forwarding commands (talk to active GUI instance cleanly)
+    {
+        std::string ipcCmd;
+        if (hasToken(L"--status")) {
+            ipcCmd = "--status";
+        } else if (hasToken(L"--set-mode")) {
+            ipcCmd = "--set-mode " + WideToUtf8(tokenValue(L"--set-mode"));
+        } else if (hasToken(L"--set-level")) {
+            ipcCmd = "--set-level " + WideToUtf8(tokenValue(L"--set-level"));
+        } else if (hasToken(L"--set-profile")) {
+            ipcCmd = "--set-profile " + WideToUtf8(tokenValue(L"--set-profile"));
+        } else if (hasToken(L"--quiet-timer")) {
+            ipcCmd = "--quiet-timer " + WideToUtf8(tokenValue(L"--quiet-timer"));
+        }
+        if (!ipcCmd.empty()) {
+            std::string resp;
+            if (!tpfan::SendControlPipeCommand(ipcCmd, resp)) {
+                WriteStdoutBestEffort("ERROR: TPFanCtrl3 desktop instance is not running.");
+                return 1;
+            }
+            WriteStdoutBestEffort(resp);
+            return resp.starts_with("OK") ? 0 : 1;
+        }
+    }
+
     const bool quiet = HasCliFlag(args, L'q');
     const bool debugMode = HasCliFlag(args, L'd');
     const bool serviceMode = HasCliFlag(args, L's');
+    const bool forceWizard = hasToken(L"--setup");
 
     if (HasCliFlag(args, L'i')) {
         return InstallWindowsService(quiet);
@@ -1266,12 +2131,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     AppRuntime app;
     app.hInstance = hInstance;
     app.singleMutex = singleMutex;
-    InitTransportAndEngine(debugMode, app.config, app.model, app.transport, app.engine, app.logger);
+
+    bool hadIniOnDisk = false;
+    bool hadAllowUnverifiedKey = false;
+    app.ecOwnership.TryAcquire("GUI");
+
+    InitTransportAndEngine(
+        debugMode, app.hwInfo, app.config, app.model, app.transport, app.engine,
+        app.logger, hadIniOnDisk, hadAllowUnverifiedKey);
+
+    app.config.startWithWindows = tpfan::IsAutoStartEnabled();
+    app.engine->UpdateConfig(app.config);
     ApplyProcessPriority(app.config.processPriority);
     app.realTransport = app.transport;
+    app.RefreshWatchdogAndSecurityState();
+
     gCrashFanCount.store(app.model.fanCount, std::memory_order_release);
     gCrashSafePhysicalTransport.store(app.realTransport.get(), std::memory_order_release);
     SetUnhandledExceptionFilter(EmergencyCrashRestoreBiosHandler);
+
     if (auto virtPtr = std::dynamic_pointer_cast<tpfan::VirtualEcTransport>(app.transport)) {
         app.sandboxTransport = virtPtr;
         app.engine->SetSandboxWorkloadState(
@@ -1281,6 +2159,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     }
     if (app.engine->SetPowerSource(DetectAcPowerOnline(), app.model)) {
         app.config = app.engine->Config();
+        app.MarkConfigDirty();
     }
     app.lastFullUiStyle_ = (app.config.uiStyle == tpfan::UiStyle::ClassicDialog)
         ? tpfan::UiStyle::ClassicDialog
@@ -1299,6 +2178,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     if (app.msgHostHwnd) {
         EmitDebugTrace(&app.logger, "Host message-only window ready (tray, hotkeys, lid & power events).");
         app.lidNotify = RegisterPowerSettingNotification(app.msgHostHwnd, &kGuidLidSwitchStateChange, DEVICE_NOTIFY_WINDOW_HANDLE);
+        app.standbyMonitor.Attach(app.msgHostHwnd);
+        app.RefreshStandbyAndConflicts();
+        app.pipeServer.Start(app.msgHostHwnd, WM_APP_PIPE_CMD, [&app](const std::string& cmd) {
+            return app.HandleControlPipeCommand(cmd);
+        });
         app.ApplyHotkeysFromConfig();
     } else {
         EmitDebugTrace(&app.logger, "Host message-only window creation FAILED, GetLastError=" +
@@ -1397,10 +2281,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
                 app.sandboxTransport->SetModelProfile(app.model);
             }
             if (app.realTransport && app.realTransport != app.sandboxTransport) {
-                app.realTransport->WriteFanLevel(0, 0x80);
-                if (app.model.fanCount >= 2) {
-                    app.realTransport->WriteFanLevel(1, 0x80);
-                }
+                RestoreTransportBiosControl(app.realTransport, app.model.fanCount);
             }
             app.transport = app.sandboxTransport;
             app.engine->SetTransport(app.transport, true);
@@ -1419,6 +2300,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
                 app.engine->SetMode(app.engine->Snapshot().currentMode);
             }
         }
+        app.RefreshWatchdogAndSecurityState();
         app.engine->ResetPeaks();
         app.engine->StepCycle(CurrentTimestampString());
         app.SyncAllViews();
@@ -1519,6 +2401,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
         const std::wstring iniPath = GetExeDirectoryW() + L"\\TPFanControl.ini";
         const std::string content = tpfan::IniConfig::Serialize(app.config, &app.model);
         if (!AtomicWriteIniFile(iniPath, content)) return false;
+        app.cachedIniText = content;
+        app.cachedValidation = tpfan::IniConfig::Validate(app.config, &app.model);
+        app.configDirty = false;
         if (app.engine) app.engine->SetLastSavedIniTime(CurrentTimestampString());
         app.SyncAllViews();
         return true;
@@ -1534,7 +2419,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
             app.engine->SetFanCount(app.model.fanCount);
             if (app.sandboxTransport) app.sandboxTransport->SetModelProfile(app.model);
         }
+        app.MarkConfigDirty();
         app.engine->UpdateConfig(app.config);
+        app.RefreshWatchdogAndSecurityState();
         app.SyncUseTwrSetting();
         ApplyProcessPriority(app.config.processPriority);
         app.ApplyStayOnTopToWindows();
@@ -1566,6 +2453,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
             if (app.sandboxTransport) app.sandboxTransport->SetModelProfile(app.model);
         }
         app.engine->UpdateConfig(app.config);
+        app.RefreshWatchdogAndSecurityState();
         app.SyncUseTwrSetting();
         ApplyProcessPriority(app.config.processPriority);
         app.ApplyStayOnTopToWindows();
@@ -1630,7 +2518,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
         if (isAc) app.config.acThermalProfile = nextProf(app.config.acThermalProfile);
         else app.config.batteryThermalProfile = nextProf(app.config.batteryThermalProfile);
         if (app.config.autoPowerSwitch && (isAc == app.engine->Snapshot().onAcPower)) {
-            tpfan::ModelDatabase::ApplyModelPreset(
+            tpfan::ModelDatabase::SwitchThermalProfile(
                 app.config, app.model, isAc ? app.config.acThermalProfile : app.config.batteryThermalProfile);
         }
         app.engine->UpdateConfig(app.config);
@@ -1640,14 +2528,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     };
     cb.onApplyModelPreset = [&](const std::string& modelId, tpfan::ThermalProfileKind prof) {
         if (const auto* m = tpfan::ModelDatabase::FindById(modelId)) {
+            const bool sameModel = (m->id == app.model.id) && (app.config.modelProfileId == m->id);
             app.model = *m;
             gCrashFanCount.store(app.model.fanCount, std::memory_order_release);
-            tpfan::ModelDatabase::ApplyModelPreset(app.config, app.model, prof);
+            if (sameModel) {
+                tpfan::ModelDatabase::SwitchThermalProfile(app.config, app.model, prof);
+            } else {
+                tpfan::ModelDatabase::ApplyModelPreset(app.config, app.model, prof);
+            }
             if (app.sandboxTransport) {
                 app.sandboxTransport->SetModelProfile(app.model);
             }
             app.engine->SetFanCount(app.model.fanCount);
             app.engine->UpdateConfig(app.config);
+            app.RefreshWatchdogAndSecurityState();
             app.AutoSaveIni();
             app.engine->StepCycle(CurrentTimestampString());
             app.SyncAllViews();
@@ -1743,6 +2637,50 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
     cb.onOpenAppFolder = [&]() {
         app.OpenAppFolder();
     };
+    cb.onEcReport = [&]() {
+        app.RunEcDiagnosticsReportFlow();
+    };
+    cb.onTakeOwnership = [&]() {
+        app.TakeControlFromService();
+    };
+    cb.onToggleAutoStart = [&]() {
+        tpfan::SetAutoStart(!app.config.startWithWindows, app.ActiveUiHwnd());
+        app.config.startWithWindows = tpfan::IsAutoStartEnabled();
+        app.engine->UpdateConfig(app.config);
+        app.AutoSaveIni();
+        app.SyncAllViews();
+    };
+    cb.onRunWizard = [&]() {
+        app.RunWizardFlow(false);
+    };
+    cb.onCheckUpdates = [&]() {
+        app.StartAsyncUpdateCheck(true);
+    };
+    cb.onStartCalibration = [&]() {
+        if (app.engine->Snapshot().calibrationActive) {
+            app.engine->AbortCalibration("Calibration aborted by user.");
+        } else {
+            app.engine->StartCalibration();
+        }
+        app.engine->StepCycle(CurrentTimestampString());
+        app.SyncAllViews();
+    };
+    cb.onToggleQuietTimer = [&](int mins) {
+        app.engine->StartQuietTimer(mins);
+        app.config.quietTimerMins = mins;
+        app.AutoSaveIni();
+        app.engine->StepCycle(CurrentTimestampString());
+        app.SyncAllViews();
+    };
+    cb.onToggleSmoothing = [&]() {
+        const bool enable = !(app.config.tempSmoothingAlpha < 0.99);
+        app.config.tempSmoothingAlpha = enable ? 0.35 : 1.0;
+        app.config.rampUpDwellSec = enable ? 5 : 0;
+        app.engine->UpdateConfig(app.config);
+        app.AutoSaveIni();
+        app.engine->StepCycle(CurrentTimestampString());
+        app.SyncAllViews();
+    };
 
     app.modernWnd.Create(hInstance, cb, app.config.stayOnTop);
     app.classicWnd.Create(hInstance, cb, app.config.stayOnTop, app.config.slimDialog);
@@ -1751,11 +2689,41 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR cmdLine, int) {
         app.tray.Attach(app.msgHostHwnd, hInstance);
     }
 
+    // W5.1 + W1.3: First-run setup wizard or missing-AllowUnverifiedWrites confirmation
+    bool wizardRanAndCompleted = false;
+    if (!hadIniOnDisk || forceWizard) {
+        wizardRanAndCompleted = app.RunWizardFlow(!hadIniOnDisk);
+    }
+    if (!app.model.verified && !app.config.allowUnverifiedWrites &&
+        ((hadIniOnDisk && !hadAllowUnverifiedKey) || (!hadIniOnDisk && !wizardRanAndCompleted))) {
+        const std::wstring warnMsg =
+            L"Detected ThinkPad profile '" + Utf8ToWide(app.model.modelName) +
+            L"' does NOT have verified hardware EC write evidence in TPFanCtrl3 v3.1.\n\n"
+            L"By default, TPFanCtrl3 keeps fan control READ-ONLY (sensors + RPM only) so BIOS manages fans safely.\n\n"
+            L"Enable AllowUnverifiedWrites=1 at your own risk? (Default is No / Keep read-only)";
+        HWND activeOwner = app.ActiveUiHwnd();
+        HWND promptOwner = (activeOwner && IsWindowVisible(activeOwner)) ? activeOwner : nullptr;
+        const int allow = MessageBoxW(
+            promptOwner, warnMsg.c_str(),
+            L"Unverified ThinkPad Model — Read-Only Default",
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING);
+        if (allow == IDYES) {
+            app.config.allowUnverifiedWrites = true;
+            app.engine->UpdateConfig(app.config);
+            app.RefreshWatchdogAndSecurityState();
+        }
+        app.AutoSaveIni();
+    }
+
     app.engine->StepCycle(CurrentTimestampString());
     app.windowVisible = !app.config.startMinimized;
     app.ApplyVisibility();
     app.SyncAllViews();
     app.ApplyTimersFromConfig();
+
+    if (app.config.checkForUpdates) {
+        app.StartAsyncUpdateCheck(false);
+    }
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

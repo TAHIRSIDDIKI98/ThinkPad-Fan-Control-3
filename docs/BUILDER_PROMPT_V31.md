@@ -73,7 +73,8 @@ If the spec and the code disagree, **report the conflict** — do not silently p
 | 19 | Update check (WinHTTP, semver, checksum, WinVerifyTrust) | §10.4 | fixture tests pass; never auto-installs |
 | 20 | Status strip + Report/Auto-start buttons | §11 | strip shows Verified/layout/PawnIO/watchdog/owner |
 | 21 | Version bump to 3.1.0 (4 places) | §12 | exe reports 3.1.0.0 |
-| 22 | Release notes rewrite | §12 | notes state verified policy, signing status, PawnIO need |
+| 22 | Release notes + SEO README rewrite | §12, §6.4 | notes + SEO README state verified policy, PawnIO, startup, features |
+| 23 | Flagship W7–W11 (S0ix + Conflicts + Smoothing/Calibration/Drift + AppRules/IPC/Quiet + D2D Curve Studio/5M-30M History + Hotkeys/3-Mode Tray) | §12A | pure logic unit-tested; all hardware writes strictly S1–S8 gated |
 
 ## Engineering notes that will save you time
 

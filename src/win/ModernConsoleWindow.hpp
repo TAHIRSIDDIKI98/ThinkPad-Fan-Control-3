@@ -207,12 +207,35 @@ private:
     ValidationReport validation_;
     std::string iniPreview_;
 
+    struct CachedIssueText {
+        std::wstring title;
+        std::wstring suggestion;
+        std::string field;
+        std::string message;
+    };
+
+    std::wstring wModelName_;
+    std::wstring wTransportLabel_;
+    std::wstring wStatusLine_;
+    std::wstring wLastHwDetail_;
+    std::wstring wEcLayoutLabel_;
+    std::wstring wPawnioVer_;
+    std::wstring wControlOwner_;
+    std::wstring wConflictWarn_;
+    std::wstring wEmergencyReason_;
+    std::vector<std::wstring> wLogs_;
+    std::vector<std::wstring> wEmergencyLogs_;
+    std::vector<std::wstring> wIniLines_;
+    std::vector<CachedIssueText> wValidationIssues_;
+    std::array<std::wstring, 12> wSensorTags_;
+
     StageTab activeTab_ = StageTab::Curves;
     int selectedCurveFan_ = 0; // 0 = Fan 1, 1 = Fan 2
     std::optional<ThinkPadSeries> filterSeries_;
     std::optional<CpuArchitecture> filterArch_;
     int catalogScroll_ = 0;
     int iniScroll_ = 0;
+    bool historyZoom30m_ = false;
 
     std::vector<HitRect> hitRects_;
     std::vector<CurveNodeHit> curveNodes_;

@@ -8,7 +8,7 @@
 
 namespace tpfan {
 
-constexpr const char* kAppVersion = "3.0.0";
+constexpr const char* kAppVersion = "3.1.0";
 
 enum class ThinkPadSeries { X1, T, P, Z, L, E };
 
@@ -24,6 +24,12 @@ enum class EcPortType {
     Type1_1604,   // 0x1604 ctrl / 0x1600 data (modern Intel/AMD ThinkPads)
     Type2_66,     // 0x66 ctrl / 0x62 data (standard ACPI EC)
     WmiAcpiOnly   // ARM64 Snapdragon X or locked firmware (no x86 I/O ports)
+};
+
+enum class EcLayout {
+    Classic,      // 0x2F control, 0x31 fan selector, 0x84/0x85 tach
+    NonStandard,  // TPACPI_FAN_NS (0x93 ctrl/status, 0x95 speed) - read-only in v3.1
+    Unknown       // Unrecognized or unreadable EC registers
 };
 
 enum class ThermalProfileKind { Whisper, Balanced, Performance };
@@ -92,6 +98,9 @@ struct ThinkPadModelProfile {
     std::vector<SmartLevelPoint> perfCurve;
     std::vector<SmartLevelPoint> fan2PerfCurve;
     std::string notes;
+    bool verified = false;                  // true only with hardware evidence
+    std::string evidence;                   // path/section or report URL, empty when unverified
+    EcLayout ecLayout = EcLayout::Classic;  // W3 EC layout
 };
 
 struct EcMemoryMap {
@@ -113,6 +122,9 @@ struct EcMemoryMap {
     int rpmGlitchThreshold = 0x3FFF;
     bool supportsDualFanSwitch = false;
     std::string mapLabel = "ThinkPad EC Type1 (0x1604/0x1600)";
+    EcLayout layout = EcLayout::Classic;
+    uint8_t nsCtrlStatusReg = 0x93;   // TPACPI_FAN_NS
+    uint8_t nsSpeedReg = 0x95;
 };
 
 struct AppConfig {
@@ -169,6 +181,25 @@ struct AppConfig {
     std::string fan2SensorSource = "gpu"; // "max" or "gpu"
     std::vector<SmartLevelPoint> fan2SmartLevels1;
     std::vector<SmartLevelPoint> fan2SmartLevels2;
+
+    // v3.1 safety, distribution & intelligence extensions
+    bool allowUnverifiedWrites = false;   // INI: AllowUnverifiedWrites
+    bool startWithWindows = false;        // INI: StartWithWindows
+    bool checkForUpdates = true;          // INI: CheckForUpdates
+    bool modernStandbyGuard = true;       // INI: ModernStandbyGuard
+    double tempSmoothingAlpha = 1.0;      // INI: TempSmoothingAlpha (1.0 = raw, 0.25..0.5 = anti-yoyo EMA)
+    int rampUpDwellSec = 0;               // INI: RampUpDwellSec
+    std::array<int, 10> calibratedRpm1{}; // INI: CalibratedRpm1 (baseline for stops 0..7, 64, 128)
+    std::array<int, 10> calibratedRpm2{}; // INI: CalibratedRpm2
+    int driftWarnPct = 15;                // INI: DriftWarnPct (15% deficit -> health alert)
+    std::vector<std::string> appRules;    // INI: AppRule (exe|profileOrMode)
+    int quietTimerMins = 0;               // INI: QuietTimerMins
+    int trayIconMode = 0;                 // INI: TrayIconMode (0=Numeric, 1=RPM Gauge, 2=Dual Temp+Level)
+    std::string hotkeyBios = "Ctrl+Alt+B";
+    std::string hotkeySmart = "Ctrl+Alt+S";
+    std::string hotkeyManual = "Ctrl+Alt+M";
+    std::string hotkeyHud = "Ctrl+Alt+H";
+    std::string hotkeyQuiet = "Ctrl+Alt+Q";
 };
 
 enum class ValidationSeverity { Error, Warning, Info };
@@ -246,6 +277,9 @@ struct TelemetrySnapshot {
     std::vector<int> tempHistory;
     std::vector<int> fan1RpmHistory;
     std::vector<int> fan2RpmHistory;
+    std::vector<int> longTempHistory;
+    std::vector<int> longFan1RpmHistory;
+    std::vector<int> longFan2RpmHistory;
     std::vector<std::string> logs;
     std::vector<std::string> csvRows;
     std::vector<std::string> pendingFileLogs;
@@ -257,6 +291,23 @@ struct TelemetrySnapshot {
     uint16_t activeDataPort = 0;
     bool bluetoothSupported = false;
     std::string lastHardwareDetail;
+
+    // v3.1 safety, verification, ownership & flagship telemetry
+    bool modelVerified = false;
+    std::string modelEvidence;
+    std::string ecLayoutLabel = "Classic (0x2F/0x84)";
+    bool cpuTempValid = true;
+    bool watchdogAlive = false;
+    std::string controlOwner = "GUI";      // "GUI" | "SERVICE" | "READ-ONLY"
+    std::string pawnioVersion = "not installed";
+    bool modernStandbyReady = true;
+    std::string conflictWarning;
+    int smoothedControlTempC = 0;
+    std::string activeProcessRule;
+    bool calibrationActive = false;
+    int calibrationProgress = 0;           // 0..100
+    std::string fanDriftWarning;
+    int quietTimerRemainingSec = 0;
 };
 
 [[nodiscard]] constexpr const char* SeriesToString(ThinkPadSeries s) noexcept {

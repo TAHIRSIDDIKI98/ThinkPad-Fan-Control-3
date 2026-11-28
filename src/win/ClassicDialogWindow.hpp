@@ -2,6 +2,8 @@
 
 #include "../core/Types.hpp"
 #include <functional>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -58,6 +60,14 @@ struct WindowCallbacks {
     std::function<void(bool useTwr)> onSetUseTwr;
     std::function<void(int prio)> onSetProcessPriority;
     std::function<void()> onOpenAppFolder;
+    std::function<void()> onEcReport;
+    std::function<void()> onTakeOwnership;
+    std::function<void()> onToggleAutoStart;
+    std::function<void()> onRunWizard;
+    std::function<void()> onCheckUpdates;
+    std::function<void()> onStartCalibration;
+    std::function<void(int mins)> onToggleQuietTimer;
+    std::function<void()> onToggleSmoothing;
 };
 
 class ClassicDialogWindow {

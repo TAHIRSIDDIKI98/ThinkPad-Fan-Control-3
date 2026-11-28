@@ -6,10 +6,12 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <ranges>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace tpfan {
 
@@ -71,6 +73,22 @@ SmartLevelPoint ParseLevelLine(const std::string& val) {
     if (nums.size() >= 3) pt.hystUp = nums[2];
     if (nums.size() >= 4) pt.hystDown = nums[3];
     return pt;
+}
+
+double ParseDoubleSafe(const std::string& val, double fallback) {
+    if (val.empty()) return fallback;
+    char* endPtr = nullptr;
+    const double d = std::strtod(val.c_str(), &endPtr);
+    if (endPtr == val.c_str() || !std::isfinite(d)) return fallback;
+    return d;
+}
+
+void ParseRpmArray(const std::string& val, std::array<int, 10>& out) {
+    auto nums = ParseIntList(val);
+    if (nums.empty()) return;
+    for (size_t i = 0; i < out.size() && i < nums.size(); ++i) {
+        out[i] = std::clamp(nums[i], 0, 20000);
+    }
 }
 
 bool IsValidFanLevel(int lvl) {
@@ -238,7 +256,15 @@ std::string IniConfig::DefaultIniText() {
         "AcThermalProfile=Balanced\n"
         "BatteryThermalProfile=Whisper\n"
         "CriticalTempC=95\n"
-        "UseTWR=0\n";
+        "UseTWR=0\n"
+        "AllowUnverifiedWrites=0\n"
+        "StartWithWindows=0\n"
+        "CheckForUpdates=1\n"
+        "ModernStandbyGuard=1\n"
+        "TempSmoothingAlpha=1.00\n"
+        "RampUpDwellSec=0\n"
+        "DriftWarnPct=15\n"
+        "TrayIconMode=0\n";
 }
 
 AppConfig IniConfig::CreateDefault() {
@@ -393,6 +419,40 @@ AppConfig IniConfig::Parse(const std::string& iniText) {
             else cfg.batteryThermalProfile = ThermalProfileKind::Whisper;
         } else if (keyLower == "fahrenheit") {
             explicitFahrenheit = (safeInt(0) != 0);
+        } else if (keyLower == "allowunverifiedwrites") {
+            cfg.allowUnverifiedWrites = (safeInt(0) != 0);
+        } else if (keyLower == "startwithwindows") {
+            cfg.startWithWindows = (safeInt(0) != 0);
+        } else if (keyLower == "checkforupdates") {
+            cfg.checkForUpdates = (safeInt(1) != 0);
+        } else if (keyLower == "modernstandbyguard") {
+            cfg.modernStandbyGuard = (safeInt(1) != 0);
+        } else if (keyLower == "tempsmoothingalpha") {
+            cfg.tempSmoothingAlpha = std::clamp(ParseDoubleSafe(val, 1.0), 0.1, 1.0);
+        } else if (keyLower == "rampupdwellsec") {
+            cfg.rampUpDwellSec = std::clamp(safeInt(0), 0, 30);
+        } else if (keyLower == "calibratedrpm1") {
+            ParseRpmArray(val, cfg.calibratedRpm1);
+        } else if (keyLower == "calibratedrpm2") {
+            ParseRpmArray(val, cfg.calibratedRpm2);
+        } else if (keyLower == "driftwarnpct") {
+            cfg.driftWarnPct = std::clamp(safeInt(15), 5, 60);
+        } else if (keyLower == "apprule") {
+            if (!val.empty()) cfg.appRules.push_back(val);
+        } else if (keyLower == "quiettimermins") {
+            cfg.quietTimerMins = std::clamp(safeInt(0), 0, 240);
+        } else if (keyLower == "trayiconmode") {
+            cfg.trayIconMode = std::clamp(safeInt(0), 0, 2);
+        } else if (keyLower == "hotkeybios" && !val.empty()) {
+            cfg.hotkeyBios = val;
+        } else if (keyLower == "hotkeysmart" && !val.empty()) {
+            cfg.hotkeySmart = val;
+        } else if (keyLower == "hotkeymanual" && !val.empty()) {
+            cfg.hotkeyManual = val;
+        } else if (keyLower == "hotkeyhud" && !val.empty()) {
+            cfg.hotkeyHud = val;
+        } else if (keyLower == "hotkeyquiet" && !val.empty()) {
+            cfg.hotkeyQuiet = val;
         }
     }
 
@@ -518,6 +578,40 @@ std::string IniConfig::Serialize(const AppConfig& cfg, const ThinkPadModelProfil
     out << "BatteryThermalProfile=" << ThermalProfileToString(cfg.batteryThermalProfile) << "\n";
     out << "CriticalTempC=" << cfg.criticalTempC << "\n";
     out << "UseTWR=" << (cfg.useTwr ? 1 : 0) << "\n";
+    out << "AllowUnverifiedWrites=" << (cfg.allowUnverifiedWrites ? 1 : 0) << "\n";
+    out << "StartWithWindows=" << (cfg.startWithWindows ? 1 : 0) << "\n";
+    out << "CheckForUpdates=" << (cfg.checkForUpdates ? 1 : 0) << "\n";
+    out << "ModernStandbyGuard=" << (cfg.modernStandbyGuard ? 1 : 0) << "\n";
+    char alphaBuf[32];
+    std::snprintf(alphaBuf, sizeof(alphaBuf), "%.2f", std::clamp(cfg.tempSmoothingAlpha, 0.1, 1.0));
+    out << "TempSmoothingAlpha=" << alphaBuf << "\n";
+    out << "RampUpDwellSec=" << cfg.rampUpDwellSec << "\n";
+    out << "DriftWarnPct=" << cfg.driftWarnPct << "\n";
+    out << "TrayIconMode=" << cfg.trayIconMode << "\n";
+    if (cfg.quietTimerMins > 0) {
+        out << "QuietTimerMins=" << cfg.quietTimerMins << "\n";
+    }
+    auto hasNonZero = [](const std::array<int, 10>& a) {
+        return std::ranges::any_of(a, [](int v) { return v > 0; });
+    };
+    if (hasNonZero(cfg.calibratedRpm1)) {
+        out << "CalibratedRpm1=";
+        for (size_t i = 0; i < 10; ++i) out << (i ? " " : "") << cfg.calibratedRpm1[i];
+        out << "\n";
+    }
+    if (hasNonZero(cfg.calibratedRpm2)) {
+        out << "CalibratedRpm2=";
+        for (size_t i = 0; i < 10; ++i) out << (i ? " " : "") << cfg.calibratedRpm2[i];
+        out << "\n";
+    }
+    for (const auto& rule : cfg.appRules) {
+        if (!rule.empty()) out << "AppRule=" << rule << "\n";
+    }
+    out << "HotkeyBios=" << cfg.hotkeyBios << "\n";
+    out << "HotkeySmart=" << cfg.hotkeySmart << "\n";
+    out << "HotkeyManual=" << cfg.hotkeyManual << "\n";
+    out << "HotkeyHud=" << cfg.hotkeyHud << "\n";
+    out << "HotkeyQuiet=" << cfg.hotkeyQuiet << "\n";
     if (cfg.fahrenheit) {
         out << "Fahrenheit=1\n";
     }

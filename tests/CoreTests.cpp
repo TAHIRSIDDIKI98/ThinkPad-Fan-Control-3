@@ -4,12 +4,16 @@
 #undef NDEBUG
 #endif
 
+#include "../src/core/EcDiagnostics.hpp"
 #include "../src/core/EcMemoryMap.hpp"
 #include "../src/core/FileLogger.hpp"
 #include "../src/core/FrameBudgetMonitor.hpp"
 #include "../src/core/IniConfig.hpp"
 #include "../src/core/ModelDatabase.hpp"
 #include "../src/core/SmartCurveEngine.hpp"
+#include "../src/core/ThermalFeatures.hpp"
+#include "../src/core/UpdateCheck.hpp"
+#include "../src/core/WatchdogPolicy.hpp"
 #include "../src/hal/DynamicEcPortTransport.hpp"
 #include "../src/hal/VirtualEcTransport.hpp"
 #include "../src/hal/WinAcpiWmiTransport.hpp"
@@ -19,6 +23,8 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <string>
+#include <vector>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -38,6 +44,12 @@ static_assert(StepDiscreteFanStop(64, +1) == 128);
 static_assert(StepDiscreteFanStop(128, -1) == 64);
 static_assert(std::string_view(SeriesToString(ThinkPadSeries::T)) == "T");
 static_assert(std::to_underlying(FanMode::Smart) == 2);
+static_assert(IsWritableFanLevel(0) && IsWritableFanLevel(7) && IsWritableFanLevel(64) && IsWritableFanLevel(128));
+static_assert(!IsWritableFanLevel(-1) && !IsWritableFanLevel(8) && !IsWritableFanLevel(63) && !IsWritableFanLevel(255));
+static_assert(DecideWatchdogAction({4999, 0, false, true, 5000}) == WatchdogAction::KeepWaiting);
+static_assert(DecideWatchdogAction({5000, 0, false, true, 5000}) == WatchdogAction::RestoreAndExit);
+static_assert(DecideWatchdogAction({9000, 0, true, true, 5000}) == WatchdogAction::ExitCleanly);
+static_assert(DecideWatchdogAction({100, 0, false, false, 5000}) == WatchdogAction::RestoreAndExit);
 
 namespace {
 
@@ -1116,6 +1128,510 @@ void TestAuditBugFixesAndRegressions() {
     assert(virtState.fan1Ctrl == 0x80);
 }
 
+void TestAllowlistCpuGateAndWatchdogPolicy() {
+    // S1 allowlist at VirtualEcTransport boundary
+    const auto* t14 = ModelDatabase::FindById("t14-t14s-gen1-4-intel");
+    assert(t14 != nullptr);
+    VirtualEcTransport virt(*t14);
+    assert(virt.Initialize());
+    for (int lvl : {0, 1, 2, 3, 4, 5, 6, 7, 64, 128}) {
+        assert(IsWritableFanLevel(lvl));
+        assert(virt.WriteFanLevel(0, lvl));
+    }
+    for (int bad : {-1, 8, 9, 63, 65, 127, 255}) {
+        assert(!IsWritableFanLevel(bad));
+        assert(!virt.WriteFanLevel(0, bad));
+    }
+
+    // DynamicEcPortTransport RestoreBiosControl & DumpEcRange fail safely when uninitialized
+    DynamicEcPortTransport dyn(*t14);
+    assert(!dyn.RestoreBiosControl(1));
+    std::array<uint8_t, 256> dumpBuf{};
+    bool allZero = false;
+    assert(!dyn.DumpEcRange(0, 16, dumpBuf, allZero));
+
+    // S8 WatchdogPolicy boundary cases
+    assert(DecideWatchdogAction({4999, 0, false, true, 5000}) == WatchdogAction::KeepWaiting);
+    assert(DecideWatchdogAction({5000, 0, false, true, 5000}) == WatchdogAction::RestoreAndExit);
+    assert(DecideWatchdogAction({99999, 0, true, false, 5000}) == WatchdogAction::ExitCleanly);
+    assert(DecideWatchdogAction({10, 0, false, false, 5000}) == WatchdogAction::RestoreAndExit);
+
+    // S3 CPU-validity gate: real transport returning rawSensors[0]=0 sends 0x80 ONCE and holds
+    class RealDirectMockTransport final : public IEcTransport {
+    public:
+        int cpuRaw = 0;
+        int writesBios = 0;
+        int writesNonBios = 0;
+        uint8_t fan1 = 4;
+        uint8_t fan2 = 4;
+        bool Initialize() override { return true; }
+        void Shutdown() override {}
+        std::string Name() const override { return "PawnIO Direct Mock"; }
+        TransportTier Tier() const override { return TransportTier::DirectEc; }
+        bool SupportsRawEcWrite() const override { return true; }
+        bool ReadTelemetry(EcRawState& outState) override {
+            outState = EcRawState{};
+            outState.rawSensors[0] = cpuRaw;
+            outState.fan1Ctrl = fan1;
+            outState.fan2Ctrl = fan2;
+            outState.fan1Rpm = 3100;
+            outState.fan2Rpm = 3100;
+            outState.rpmValid = true;
+            outState.valid = true;
+            return true;
+        }
+        bool WriteFanLevel(int fanIndex, int level) override {
+            if (level == 0x80) ++writesBios;
+            else ++writesNonBios;
+            if (fanIndex == 0) fan1 = static_cast<uint8_t>(level);
+            else fan2 = static_cast<uint8_t>(level);
+            return true;
+        }
+        bool ToggleBluetooth(bool) override { return false; }
+    };
+
+    auto tr = std::make_shared<RealDirectMockTransport>();
+    AppConfig cfg = IniConfig::CreateDefault();
+    ModelDatabase::ApplyModelPreset(cfg, *t14, ThermalProfileKind::Balanced);
+    SmartCurveEngine engine(cfg, tr);
+    engine.SetFanCount(2);
+    engine.SetModelVerification(true, t14->evidence);
+    engine.SetWritePermission(true);
+    engine.SetRequireWatchdogForDirectEc(true);
+    engine.SetWatchdogAlive(true);
+    engine.SetMode(FanMode::Manual);
+    engine.SetFanManualLevel(0, 5);
+
+    // 3 cycles with rawSensors[0]==0 -> writes 0x80 once per fan (total 2), zero non-0x80 writes
+    assert(!engine.StepCycle("11/28/2026 01:00:00"));
+    assert(!engine.StepCycle("11/28/2026 01:00:02"));
+    assert(!engine.StepCycle("11/28/2026 01:00:04"));
+    assert(!engine.Snapshot().cpuTempValid);
+    assert(tr->writesBios == 2);
+    assert(tr->writesNonBios == 0);
+
+    // Restoring valid CPU temp clears hold, and dropping watchdogAlive blocks non-0x80 writes (S8)
+    tr->cpuRaw = 60;
+    engine.SetWatchdogAlive(false);
+    engine.StepCycle("11/28/2026 01:00:06");
+    assert(engine.Snapshot().cpuTempValid);
+    assert(tr->writesNonBios == 0);
+
+    engine.SetWatchdogAlive(true);
+    engine.StepCycle("11/28/2026 01:00:08");
+    assert(tr->writesNonBios >= 1);
+}
+
+void TestFaultInjectionSuite() {
+    enum class FaultMode { Nominal, Timeout, AllOnes, Stall, NoCpu, Deny };
+
+    class FaultyTransport final : public IEcTransport {
+    public:
+        FaultMode mode = FaultMode::Nominal;
+        std::array<uint8_t, 2> ctrl{0x80, 0x80};
+        std::vector<std::pair<int, int>> writes;
+
+        bool Initialize() override { return true; }
+        void Shutdown() override {}
+        std::string Name() const override { return "FaultyTransport"; }
+        TransportTier Tier() const override { return TransportTier::DirectEc; }
+        bool SupportsRawEcWrite() const override { return mode != FaultMode::Deny; }
+        bool ReadTelemetry(EcRawState& outState) override {
+            outState = EcRawState{};
+            switch (mode) {
+                case FaultMode::Timeout:
+                    return false;
+                case FaultMode::AllOnes:
+                    outState.rawSensors.fill(0xFF);
+                    outState.fan1Ctrl = 0xFF;
+                    outState.fan2Ctrl = 0xFF;
+                    outState.fan1Rpm = DecodeTachometerRpm(0xFF, 0xFF, 2400);
+                    outState.rpmValid = true;
+                    outState.valid = true;
+                    return true;
+                case FaultMode::Stall:
+                    outState.rawSensors[0] = 68;
+                    outState.fan1Ctrl = 4;
+                    outState.fan1Rpm = 0;
+                    outState.rpmValid = true;
+                    outState.valid = true;
+                    return true;
+                case FaultMode::NoCpu:
+                    outState.rawSensors[0] = 0;
+                    outState.rawSensors[1] = 55;
+                    outState.fan1Ctrl = ctrl[0];
+                    outState.fan1Rpm = 2900;
+                    outState.rpmValid = true;
+                    outState.valid = true;
+                    return true;
+                case FaultMode::Deny:
+                case FaultMode::Nominal:
+                    outState.rawSensors[0] = 74;
+                    outState.fan1Ctrl = ctrl[0];
+                    outState.fan2Ctrl = ctrl[1];
+                    outState.fan1Rpm = 3300;
+                    outState.fan2Rpm = 3300;
+                    outState.rpmValid = true;
+                    outState.valid = true;
+                    return true;
+            }
+            return false;
+        }
+        bool WriteFanLevel(int fanIndex, int level) override {
+            if (!IsWritableFanLevel(level)) return false;
+            writes.emplace_back(fanIndex, level);
+            if (mode == FaultMode::Deny && level != 0x80) return false;
+            if (fanIndex == 0 || fanIndex == 1) ctrl[static_cast<size_t>(fanIndex)] = static_cast<uint8_t>(level);
+            return true;
+        }
+        bool ToggleBluetooth(bool) override { return false; }
+    };
+
+    const auto* t14 = ModelDatabase::FindById("t14-t14s-gen1-4-intel");
+    assert(t14 != nullptr);
+    AppConfig cfg = IniConfig::CreateDefault();
+    ModelDatabase::ApplyModelPreset(cfg, *t14, ThermalProfileKind::Performance);
+    cfg.maxReadErrors = 3;
+
+    auto tr = std::make_shared<FaultyTransport>();
+    SmartCurveEngine eng(cfg, tr);
+    eng.SetFanCount(1);
+    eng.SetModelVerification(true, t14->evidence);
+
+    // Timeout -> MaxReadErrors reverts to BIOS 0x80
+    eng.SetMode(FanMode::Manual);
+    eng.SetFanManualLevel(0, 5);
+    eng.StepCycle("11/28/2026 01:05:00");
+    tr->mode = FaultMode::Timeout;
+    tr->writes.clear();
+    eng.StepCycle("11/28/2026 01:05:02");
+    eng.StepCycle("11/28/2026 01:05:04");
+    eng.StepCycle("11/28/2026 01:05:06");
+    assert(eng.Snapshot().currentMode == FanMode::Bios);
+    assert(!tr->writes.empty() && tr->writes.back().second == 0x80);
+
+    // AllOnes -> 0xFF treated as invalid (< 128 rule), triggers NoCpuTemp BIOS restore
+    tr->mode = FaultMode::AllOnes;
+    tr->writes.clear();
+    assert(!eng.StepCycle("11/28/2026 01:05:08"));
+    assert(!eng.Snapshot().cpuTempValid);
+
+    // Stall -> 2 cycles at 0 RPM triggers fanHardwareFailure
+    tr->mode = FaultMode::Stall;
+    eng.StepCycle("11/28/2026 01:05:10");
+    eng.StepCycle("11/28/2026 01:05:12");
+    assert(eng.Snapshot().fanHardwareFailure);
+    assert(eng.Snapshot().emergencyActive);
+
+    // NoCpu -> blocks non-0x80 writes
+    tr->mode = FaultMode::NoCpu;
+    eng.SetMode(FanMode::Manual);
+    eng.SetFanManualLevel(0, 6);
+    tr->writes.clear();
+    assert(!eng.StepCycle("11/28/2026 01:05:14"));
+    for (const auto& [idx, lvl] : tr->writes) {
+        (void)idx;
+        assert(lvl == 0x80);
+    }
+
+    // Deny -> WriteFanLevel fails cleanly, lastActionLine logs FAILED!!
+    tr->mode = FaultMode::Deny;
+    eng.StepCycle("11/28/2026 01:05:16");
+    assert(eng.Snapshot().lastActionLine.contains("FAILED!!"));
+}
+
+void TestModelVerificationTruthAndWriteGating() {
+    const auto& all = ModelDatabase::AllModels();
+    assert(all.size() == 17);
+    int verifiedCount = 0;
+    for (const auto& m : all) {
+        if (m.verified) {
+            ++verifiedCount;
+            assert(m.id == "t14-t14s-gen1-4-intel");
+            assert(!m.evidence.empty());
+        } else {
+            assert(m.evidence.empty());
+        }
+    }
+    assert(verifiedCount == 1);
+
+    // Unverified model write gating on real transport
+    const auto* x1u = ModelDatabase::FindById("x1c-gen12-14-ultra");
+    assert(x1u != nullptr && !x1u->verified);
+
+    class TrackingRealTransport final : public IEcTransport {
+    public:
+        std::vector<int> written;
+        uint8_t ctrl = 0x80;
+        bool Initialize() override { return true; }
+        void Shutdown() override {}
+        std::string Name() const override { return "PawnIO"; }
+        TransportTier Tier() const override { return TransportTier::DirectEc; }
+        bool SupportsRawEcWrite() const override { return true; }
+        bool ReadTelemetry(EcRawState& outState) override {
+            outState = EcRawState{};
+            outState.rawSensors[0] = 78;
+            outState.fan1Ctrl = ctrl;
+            outState.fan1Rpm = 3000;
+            outState.rpmValid = true;
+            outState.valid = true;
+            return true;
+        }
+        bool WriteFanLevel(int, int level) override {
+            written.push_back(level);
+            ctrl = static_cast<uint8_t>(level);
+            return true;
+        }
+        bool ToggleBluetooth(bool) override { return false; }
+    };
+
+    AppConfig cfg = IniConfig::CreateDefault();
+    ModelDatabase::ApplyModelPreset(cfg, *x1u, ThermalProfileKind::Performance);
+    cfg.allowUnverifiedWrites = false;
+
+    auto tr = std::make_shared<TrackingRealTransport>();
+    SmartCurveEngine eng(cfg, tr);
+    eng.SetModelVerification(x1u->verified, x1u->evidence);
+    eng.SetMode(FanMode::Manual);
+    eng.SetFanManualLevel(0, 6);
+    eng.StepCycle("11/28/2026 01:10:00");
+    assert(tr->written.empty()); // non-0x80 blocked!
+
+    // Restoring BIOS 0x80 is ALWAYS allowed even on unverified hardware
+    tr->ctrl = 4;
+    eng.SetMode(FanMode::Bios);
+    eng.StepCycle("11/28/2026 01:10:02");
+    assert(!tr->written.empty() && tr->written.back() == 0x80);
+
+    // Explicit AllowUnverifiedWrites=1 enables control
+    cfg.allowUnverifiedWrites = true;
+    eng.UpdateConfig(cfg);
+    eng.SetMode(FanMode::Manual);
+    eng.SetFanManualLevel(0, 5);
+    tr->written.clear();
+    eng.StepCycle("11/28/2026 01:10:04");
+    assert(!tr->written.empty() && tr->written.back() == 5);
+}
+
+void TestEcDiagnosticsAndNonStandardLayout() {
+    EcProbeSample classic{};
+    classic.readable = true;
+    classic.fanCtrlReg = 0x80;
+    classic.tachLo = 0xE8;
+    classic.tachHi = 0x03; // 1000 RPM
+    classic.temps[0] = 54;
+    classic.ctrlPort = 0x1604;
+    classic.dataPort = 0x1600;
+    assert(DetectLayout(classic) == EcLayout::Classic);
+
+    EcProbeSample ns{};
+    ns.readable = true;
+    ns.fanCtrlReg = 0xFF; // fails Classic
+    ns.tachLo = 0xFF;
+    ns.tachHi = 0xFF;
+    ns.reg93 = 0x04;
+    ns.reg95 = 72;
+    assert(DetectLayout(ns) == EcLayout::NonStandard);
+
+    EcProbeSample unk{};
+    unk.readable = false;
+    assert(DetectLayout(unk) == EcLayout::Unknown);
+
+    assert(RedactSerial("PF1ABCDE") == "PF1A****");
+    assert(RedactSerial("AB") == "AB");
+
+    EcReportInput in;
+    in.appVersion = "3.1.0";
+    in.modelId = "l13-l14-l15-l16-gen1-7";
+    in.modelName = "ThinkPad L14 Gen 5";
+    in.smbios = "21L1";
+    in.sku = "PF1ABCDE";
+    in.cpu = "Core Ultra 5";
+    in.biosVersion = "N40ET10W";
+    in.ecVersion = "N40HT10W";
+    in.windowsBuild = "26100";
+    in.pawnioVersion = "2.2.0";
+    in.transportLabel = "Direct EC";
+    in.generatedUtc = "2026-11-28T01:15:00Z";
+    in.sample = ns;
+    in.includeFullScan = true;
+    for (size_t i = 0; i < 256; ++i) in.fullScan[i] = static_cast<uint8_t>(i);
+
+    const std::string report = BuildReportText(in);
+    assert(report.contains("Layout verdict: NonStandard"));
+    assert(report.contains("PF1A****"));
+    assert(!report.contains("PF1ABCDE"));
+    assert(report.contains("F0:"));
+    assert(report.contains(" FF"));
+
+    const std::string url = BuildIssueUrl(in, report);
+    assert(url.starts_with("https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues/new?title="));
+    assert(url.size() < 9000);
+    assert(!url.contains(' '));
+
+    // Verify NonStandard EcMemoryMap registers 0x93/0x95 & read-only behavior
+    ThinkPadModelProfile nsProfile = *ModelDatabase::FindById("l13-l14-l15-l16-gen1-7");
+    nsProfile.ecLayout = EcLayout::NonStandard;
+    const auto nsMap = GetMemoryMapForProfile(nsProfile);
+    assert(nsMap.layout == EcLayout::NonStandard);
+    assert(nsMap.nsCtrlStatusReg == 0x93);
+    assert(nsMap.nsSpeedReg == 0x95);
+
+    DynamicEcPortTransport nsTransport(nsProfile);
+    assert(!nsTransport.SupportsRawEcWrite());
+}
+
+void TestUpdateCheckAndFixtureParsing() {
+    assert(CompareSemver("3.1.0-rc1", "3.1.0") < 0);
+    assert(CompareSemver("v3.1.0", "3.1.0") == 0);
+    assert(CompareSemver("3.2.0", "3.1.0") > 0);
+    assert(CompareSemver("3.1.0", "3.0.9") > 0);
+
+    namespace fs = std::filesystem;
+    fs::path fixturePath = "tests/fixtures/release.json";
+    if (!fs::exists(fixturePath)) fixturePath = "../tests/fixtures/release.json";
+    if (!fs::exists(fixturePath)) fixturePath = "../../tests/fixtures/release.json";
+    assert(fs::exists(fixturePath));
+
+    std::ifstream ifs(fixturePath);
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    const ReleaseInfo info = ParseReleaseJson(ss.str(), false);
+    assert(info.valid);
+    assert(info.tagName == "3.1.0");
+    assert(info.version == "3.1.0");
+    assert(info.preferredAssetName == "TPFanCtrl3-3.1.0-setup.exe");
+    assert(!info.checksumsUrl.empty());
+
+    // Multi-arch asset selection: picks x64 on x64 and arm64 on ARM64 regardless of JSON order
+    const std::string dualArchJson = R"({
+      "tag_name": "v3.1.0",
+      "html_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/tag/v3.1.0",
+      "assets": [
+        {"name": "TPFanCtrl3-3.1.0-setup-arm64.exe", "browser_download_url": "https://example.test/arm64.exe"},
+        {"name": "TPFanCtrl3-3.1.0-setup.exe", "browser_download_url": "https://example.test/x64.exe"}
+      ]
+    })";
+    const ReleaseInfo x64Pick = ParseReleaseJson(dualArchJson, false);
+    const ReleaseInfo armPick = ParseReleaseJson(dualArchJson, true);
+    assert(x64Pick.preferredAssetName == "TPFanCtrl3-3.1.0-setup.exe");
+    assert(armPick.preferredAssetName == "TPFanCtrl3-3.1.0-setup-arm64.exe");
+
+    const std::string sums =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  TPFanCtrl3-3.1.0-setup.exe\n"
+        "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *TPFanCtrl3.exe\n";
+    const auto parsedSums = ParseSha256Sums(sums);
+    assert(parsedSums.size() == 2);
+    const std::string exp = FindExpectedSha256(sums, "TPFanCtrl3-3.1.0-setup.exe");
+    assert(VerifySha256Match(exp, "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"));
+    assert(!VerifySha256Match(exp, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"));
+}
+
+void TestV31ThermalIntelligenceAndIniExtensions() {
+    // W8.1 Anti-yoyo EMA + dwell + raw critical bypass
+    SmoothingState smooth{};
+    int t = StepTemperatureSmoothing(smooth, 55, 0.35, 6, 2, 95);
+    assert(t == 55);
+    t = StepTemperatureSmoothing(smooth, 64, 0.35, 6, 2, 95); // filtered ~58, dwell 2s < 6s -> stays 55
+    assert(t == 55);
+    t = StepTemperatureSmoothing(smooth, 96, 0.35, 6, 2, 95); // raw >= criticalTempC -> instant bypass!
+    assert(t == 96);
+
+    // W8.2 Auto Fan Calibration 9-stop sweep + overheat abort
+    FanCalibrator cal;
+    cal.Start(false);
+    assert(cal.IsActive());
+    assert(cal.Tick(2000, true, true, true, 3000, 0) == 128);
+    assert(cal.CurrentPhase() == FanCalibrator::Phase::Aborted);
+
+    cal.Start(true);
+    int lastDesired = 0;
+    for (int i = 0; i < 9; ++i) {
+        lastDesired = cal.Tick(3000, true, true, false, 1800 + i * 350, 1700 + i * 350);
+    }
+    assert(lastDesired == -1);
+    assert(cal.CurrentPhase() == FanCalibrator::Phase::Done);
+    assert(cal.ResultsFan1()[0] == 1800);
+    assert(cal.ResultsFan1()[8] > 4000);
+
+    // W8.3 Fan health drift alert
+    std::array<int, 10> baseline{};
+    baseline[4] = 3200; // stop 4
+    assert(EvaluateFanDrift(4, 3000, baseline, 25).empty());
+    assert(!EvaluateFanDrift(4, 2100, baseline, 25).empty());
+
+    // W9.1 Per-app process rules
+    const auto rules = ParseProcessRules({"blender.exe|performance", "invalid_no_pipe", "notepad.exe|whisper"});
+    assert(rules.size() == 2);
+    assert(EvaluateMatchedProcessRule(rules, {"explorer.exe", "blender.exe"}) == "performance");
+    assert(EvaluateMatchedProcessRule(rules, {"explorer.exe"}).empty());
+
+    // W11.1 Hotkey parser
+    const auto hk = ParseHotkeySpec("Ctrl+Shift+F9");
+    assert(hk.valid && hk.ctrl && hk.shift && !hk.alt && hk.vkCode == 0x78);
+    assert(!ParseHotkeySpec("NoModifier").valid);
+
+    // SwitchThermalProfile preserves user sensor/dual-fan/probe/safety choices and converts Fahrenheit
+    const auto* p1 = ModelDatabase::FindById("p1-gen7-9-ultra");
+    assert(p1 != nullptr);
+    AppConfig profCfg = IniConfig::CreateDefault();
+    ModelDatabase::ApplyModelPreset(profCfg, *p1, ThermalProfileKind::Balanced);
+    profCfg.ignoreSensors = "bat,pci";
+    profCfg.fan1SensorSource = "max";
+    profCfg.allowUnverifiedWrites = true;
+    profCfg.fahrenheit = true;
+    ModelDatabase::SwitchThermalProfile(profCfg, *p1, ThermalProfileKind::Performance);
+    assert(profCfg.thermalProfile == ThermalProfileKind::Performance);
+    assert(profCfg.ignoreSensors == "bat,pci");
+    assert(profCfg.fan1SensorSource == "max");
+    assert(profCfg.allowUnverifiedWrites == true);
+    assert(!profCfg.smartLevels1.empty() && profCfg.smartLevels1[0].tempC > 95); // converted to Fahrenheit
+
+    // INI round-trip for v3.1 extensions
+    AppConfig cfg = IniConfig::CreateDefault();
+    cfg.allowUnverifiedWrites = true;
+    cfg.startWithWindows = true;
+    cfg.tempSmoothingAlpha = 0.50;
+    cfg.rampUpDwellSec = 6;
+    cfg.calibratedRpm1[4] = 3333;
+    cfg.driftWarnPct = 20;
+    cfg.appRules = {"blender.exe|performance"};
+    cfg.trayIconMode = 2;
+    cfg.hotkeyBios = "Ctrl+Alt+B";
+
+    const std::string ini = IniConfig::Serialize(cfg, &ModelDatabase::DefaultModel());
+    const AppConfig parsed = IniConfig::Parse(ini);
+    assert(parsed.allowUnverifiedWrites == true);
+    assert(parsed.startWithWindows == true);
+    assert(parsed.rampUpDwellSec == 6);
+    assert(parsed.calibratedRpm1[4] == 3333);
+    assert(parsed.driftWarnPct == 20);
+    assert(parsed.appRules.size() == 1 && parsed.appRules[0] == "blender.exe|performance");
+    assert(parsed.trayIconMode == 2);
+    assert(parsed.hotkeyBios == "Ctrl+Alt+B");
+
+    // Performance-optimized 100-entry telemetry log ring buffer prevents unbounded drift
+    TelemetryLogRingBuffer ring;
+    for (int i = 1; i <= 250; ++i) {
+        ring.Push("log-" + std::to_string(i));
+    }
+    assert(ring.Size() == kTelemetryLogHistoryLimit);
+    std::vector<std::string> ringOut;
+    ring.CopyChronological(ringOut);
+    assert(ringOut.size() == 100);
+    assert(ringOut.front() == "log-151");
+    assert(ringOut.back() == "log-250");
+
+    auto logTransport = std::make_shared<VirtualEcTransport>(*p1);
+    SmartCurveEngine logEng(IniConfig::CreateDefault(), logTransport);
+    for (int i = 1; i <= 140; ++i) {
+        logEng.AdjustSensorOffset(0, (i % 2 == 0) ? 1 : -1);
+    }
+    const auto& logSnap = logEng.Snapshot();
+    assert(logSnap.logs.size() == 100);
+    assert(logSnap.logs.capacity() >= 100);
+}
+
 } // namespace
 
 int main() {
@@ -1136,6 +1652,12 @@ int main() {
     TestManualCriticalEscalationCurveSanitizeAndAutoFix();
     TestProductionGuardsPassiveModeAndTransportMetadata();
     TestAuditBugFixesAndRegressions();
+    TestAllowlistCpuGateAndWatchdogPolicy();
+    TestFaultInjectionSuite();
+    TestModelVerificationTruthAndWriteGating();
+    TestEcDiagnosticsAndNonStandardLayout();
+    TestUpdateCheckAndFixtureParsing();
+    TestV31ThermalIntelligenceAndIniExtensions();
     std::cout << "All TPFanCtrl3 C++26 core unit tests passed.\n";
     return 0;
 }

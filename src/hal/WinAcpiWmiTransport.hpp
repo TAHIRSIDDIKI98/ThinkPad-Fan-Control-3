@@ -38,6 +38,7 @@ public:
 private:
     ThinkPadModelProfile profile_;
     bool initialized_ = false;
+    bool bluetoothSupported_ = false;
     uint8_t requestedFan1Ctrl_ = 0x80;
     uint8_t requestedFan2Ctrl_ = 0x80;
     std::string lastError_;

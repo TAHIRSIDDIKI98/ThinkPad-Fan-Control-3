@@ -14,7 +14,13 @@ import {
   createDefaultConfig,
   serializeIniConfig,
 } from './engine/iniConfig';
-import { applyModelPreset, findModelById, getDefaultModel } from './engine/modelDatabase';
+import {
+  applyModelPreset,
+  findModelById,
+  getDefaultModel,
+  switchThermalProfile,
+  THINKPAD_MODELS,
+} from './engine/modelDatabase';
 import { SmartCurveEngine } from './engine/smartCurveEngine';
 import {
   FanMode,
@@ -205,7 +211,7 @@ export default function App() {
   };
 
   const handleApplyThermalProfile = (profile: ThermalProfileKind) => {
-    const next = applyModelPreset(config, model, profile);
+    const next = switchThermalProfile(config, model, profile);
     commitConfig(next, model);
   };
 
@@ -301,7 +307,7 @@ export default function App() {
     a.href = url;
     a.download = 'TPFanControl.ini';
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     engineRef.current.appendLog(formatTimestampNow(), 'Exported TPFanControl.ini configuration.');
     syncSnapshot();
   };
@@ -362,14 +368,14 @@ export default function App() {
 
   const tabs: { id: ConsoleTab; label: string }[] = [
     { id: 'curves', label: 'Curves' },
-    { id: 'catalog', label: 'ThinkPad Catalog (14)' },
+    { id: 'catalog', label: `ThinkPad Catalog (${THINKPAD_MODELS.length})` },
     { id: 'ini', label: 'INI Validator & Export' },
     { id: 'ec', label: 'EC Diagnostics & Sim' },
   ];
 
   return (
     <div
-      className={`cyber-grid-bg flex min-h-screen flex-col bg-[#07080D] text-[#F1F5F9] ${
+      className={`cyber-grid-bg grid min-h-dvh lg:h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] bg-[#07080D] text-[#F1F5F9] ${
         snapshot.glitchActive ? 'glitch-active' : ''
       }`}
     >
@@ -388,7 +394,7 @@ export default function App() {
         onOpenEmergency={() => setEmergencyModalDismissed(false)}
       />
 
-      <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(336px,388px)_minmax(0,1fr)] xl:grid-cols-[404px_minmax(0,1fr)] min-h-0 min-w-0">
         <LeftTelemetryDeck
           config={config}
           snapshot={snapshot}
@@ -401,15 +407,20 @@ export default function App() {
           onToggleIgnoreSensor={handleToggleIgnoreSensor}
         />
 
-        <main className="flex flex-1 flex-col overflow-y-auto p-4">
+        <main className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] min-h-0 min-w-0">
           <nav
-            className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-[#192334] pb-2.5"
+            className="flex items-center gap-1.5 overflow-x-auto border-b border-[#192334] bg-[#090D14]/85 px-3 sm:px-4 py-2 min-w-0"
             aria-label="Console Views"
+            role="tablist"
           >
             {tabs.map((tab) => (
               <button
                 key={tab.id}
+                id={`tab-${tab.id}`}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                aria-controls={`panel-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
                 className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTab === tab.id
@@ -422,7 +433,12 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex-1">
+          <div
+            id={`panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${activeTab}`}
+            className="min-h-0 min-w-0 lg:overflow-y-auto p-3 sm:p-4"
+          >
             {activeTab === 'curves' && (
               <CurveEditorTab
                 config={config}

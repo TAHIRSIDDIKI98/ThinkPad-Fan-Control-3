@@ -12,6 +12,11 @@ namespace tpfan {
 // 0..7 = PWM steps, 64 = Disengaged/Full, 128 (0x80) = BIOS firmware control
 inline constexpr std::array<int, 10> kDiscreteFanStops = {0, 1, 2, 3, 4, 5, 6, 7, 64, 128};
 
+// S1 allowlist: only these 10 values may ever be written to ThinkPad EC fan control.
+[[nodiscard]] constexpr bool IsWritableFanLevel(int level) noexcept {
+    return (level >= 0 && level <= 7) || level == 64 || level == 128;
+}
+
 [[nodiscard]] EcMemoryMap GetMemoryMapForProfile(const ThinkPadModelProfile& profile);
 
 [[nodiscard]] constexpr int DecodeTachometerRpm(

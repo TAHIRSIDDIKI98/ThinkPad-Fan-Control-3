@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace tpfan {
 
@@ -40,7 +41,7 @@ bool ClassicDialogWindow::Create(HINSTANCE hInstance, WindowCallbacks callbacks,
     wc.lpfnWndProc = WndProcStatic;
     wc.hInstance = hInstance_;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_BTNFACE + 1));
     wc.hIcon = LoadIconW(hInstance_, MAKEINTRESOURCEW(IDI_APP_MAIN));
     wc.lpszClassName = L"TPFanCtrl3ClassicWnd";
     RegisterClassExW(&wc);
@@ -52,7 +53,7 @@ bool ClassicDialogWindow::Create(HINSTANCE hInstance, WindowCallbacks callbacks,
     hwnd_ = CreateWindowExW(
         exStyle,
         wc.lpszClassName,
-        L"TPFanControl V3.0.0 Classic",
+        L"TPFanControl V3.1.0 Classic",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, baseW, baseH,
         nullptr, nullptr, hInstance_, this);

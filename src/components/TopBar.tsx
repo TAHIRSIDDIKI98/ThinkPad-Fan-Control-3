@@ -50,22 +50,22 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isSm2 = snapshot.currentMode === FanMode.Smart && snapshot.smartProfileIndex === 1;
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1A2433] bg-[#0B0F17] px-4 py-2.5">
+    <header className="min-w-0 flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-[#1A2433] bg-[#0B0F17] px-3 sm:px-4 py-2">
       {/* Brand & Hardware Identity */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 max-w-full flex-1 basis-[260px]">
         <div className="flex items-center gap-2 shrink-0">
           <Activity className="h-4 w-4 text-[#00F0FF]" aria-hidden="true" />
           <span className="text-base font-bold tracking-tight text-[#F1F5F9] whitespace-nowrap">
             TPFanCtrl3
           </span>
         </div>
-        <span className="text-[#2B3A4E]" aria-hidden="true">
+        <span className="text-[#2B3A4E] shrink-0" aria-hidden="true">
           ·
         </span>
-        <div className="flex items-center gap-2 text-xs text-[#94A3B8] truncate">
+        <div className="flex items-center gap-1.5 text-xs text-[#94A3B8] min-w-0 truncate">
           <span className="font-medium text-[#CBD5E1] truncate">{model.modelName}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono whitespace-nowrap">
+          <span className="shrink-0" aria-hidden="true">·</span>
+          <span className="font-mono truncate">
             {model.fanCount}F · {snapshot.transportLabel}
           </span>
         </div>
@@ -82,14 +82,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Mode Switcher & Quick Controls */}
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
         <div
-          className="flex items-center rounded border border-[#1E293B] bg-[#070A10] p-0.5"
+          className="flex flex-wrap items-center rounded border border-[#1E293B] bg-[#070A10] p-0.5 max-w-full"
           role="group"
           aria-label="Fan Control Mode"
         >
           <button
             type="button"
+            aria-pressed={snapshot.currentMode === FanMode.Bios}
             onClick={() => onSetMode(FanMode.Bios)}
             className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               snapshot.currentMode === FanMode.Bios
@@ -101,6 +102,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={isSm1}
             onClick={() => onSetSmartProfile(0)}
             className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               isSm1
@@ -112,6 +114,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={isSm2}
             onClick={() => onSetSmartProfile(1)}
             className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               isSm2
@@ -123,6 +126,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={snapshot.currentMode === FanMode.Manual}
             onClick={() => onSetMode(FanMode.Manual)}
             className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               snapshot.currentMode === FanMode.Manual
@@ -150,6 +154,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={config.autoPowerSwitch}
             onClick={onToggleAutoPower}
             title="Toggle automatic AC/Battery thermal profile switching"
             className={`px-2 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -174,6 +179,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          aria-pressed={uiStyle === 'MiniHud'}
           onClick={() => onSetUiStyle(uiStyle === 'MiniHud' ? 'ModernDark' : 'MiniHud')}
           className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             uiStyle === 'MiniHud'
@@ -187,6 +193,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          aria-pressed={uiStyle === 'ClassicDialog'}
           onClick={() => onSetUiStyle(uiStyle === 'ClassicDialog' ? 'ModernDark' : 'ClassicDialog')}
           className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             uiStyle === 'ClassicDialog'

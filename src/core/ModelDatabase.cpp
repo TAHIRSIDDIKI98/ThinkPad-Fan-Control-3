@@ -47,7 +47,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{46, 0, 0, 0}, {55, 1, 0, 3}, {63, 3, 0, 3}, {72, 5, 0, 3}, {82, 7, 0, 3}, {90, 128, 0, 0}},
             {{40, 0, 0, 0}, {48, 2, 0, 2}, {58, 4, 0, 3}, {68, 6, 0, 3}, {76, 7, 0, 2}, {86, 64, 0, 3}, {93, 128, 0, 0}},
             {},
-            "Ultrabook dual-mini-fan chassis (Gen 9+); unified EC control via 0x2F, tight skin-temp envelope."
+            "Ultrabook dual-mini-fan chassis (Gen 9+); unified EC control via 0x2F, tight skin-temp envelope.",
+            false, "", EcLayout::Classic
         },
         {
             "x1c-gen12-14-ultra",
@@ -66,7 +67,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {65, 3, 0, 3}, {74, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {80, 7, 0, 3}, {88, 64, 0, 3}, {95, 128, 0, 0}},
             {},
-            "Core Ultra (Meteor/Lunar/Panther Lake) dual-fan keyboard air intake; quiet idle up to 55C."
+            "Core Ultra (Meteor/Lunar/Panther Lake) dual-fan keyboard air intake; quiet idle up to 55C. Unverified: 2024+ EC layouts vary; see kernel bug 221228. Read-only until a report proves the map.",
+            false, "", EcLayout::Classic
         },
         {
             "x1-extreme-gen3-5",
@@ -85,7 +87,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{45, 0, 0, 0}, {54, 1, 0, 3}, {62, 3, 0, 3}, {72, 5, 0, 3}, {80, 7, 0, 3}, {90, 128, 0, 0}},
             {{40, 0, 0, 0}, {48, 2, 0, 2}, {58, 4, 0, 3}, {68, 6, 0, 3}, {76, 7, 0, 2}, {84, 64, 0, 3}, {93, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 3}, {62, 4, 0, 3}, {72, 6, 0, 3}, {80, 7, 0, 2}, {88, 128, 0, 0}},
-            "Thin performance dual-fan + RTX dGPU; EC 0x31 selects Fan 1 (CPU) / Fan 2 (GPU)."
+            "Thin performance dual-fan + RTX dGPU; EC 0x31 selects Fan 1 (CPU) / Fan 2 (GPU).",
+            false, "", EcLayout::Classic
         },
         {
             "x1-2in1-yoga-gen5-11",
@@ -104,7 +107,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {65, 3, 0, 3}, {74, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 2}, {62, 4, 0, 3}, {72, 6, 0, 3}, {82, 7, 0, 3}, {90, 128, 0, 0}},
             {},
-            "Convertible CNC aluminum chassis; moderate fan ramp preserves tablet-mode acoustic comfort."
+            "Convertible CNC aluminum chassis; moderate fan ramp preserves tablet-mode acoustic comfort.",
+            false, "", EcLayout::Classic
         },
 
         // =====================================================================
@@ -129,7 +133,10 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {65, 3, 0, 3}, {74, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {80, 7, 0, 3}, {88, 64, 0, 3}, {94, 128, 0, 0}},
             {},
-            "Mainstream enterprise 14-inch Intel chassis; single high-CFM blower fan."
+            "Mainstream enterprise 14-inch Intel chassis; single high-CFM blower fan.",
+            true,
+            "docs/T14_GEN1_HARDWARE_VALIDATION.md — 20S0S1MC00: 6637 rpm at 0x2F=0x40, L7 ~4257 rpm, BIOS 0x80 restore verified",
+            EcLayout::Classic
         },
         {
             "t14-t14s-gen5-7-ultra",
@@ -148,7 +155,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {57, 1, 0, 3}, {66, 3, 0, 3}, {75, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 2}, {62, 4, 0, 3}, {72, 6, 0, 3}, {81, 7, 0, 3}, {89, 64, 0, 3}, {95, 128, 0, 0}},
             {},
-            "CRU-friendly rear-vented Core Ultra T14; improved laminar exhaust reduces whistle."
+            "CRU-friendly rear-vented Core Ultra T14; improved laminar exhaust reduces whistle. Unverified: 2024+ EC layouts vary; see kernel bug 221228. Read-only until a report proves the map.",
+            false, "", EcLayout::Classic
         },
         {
             "t14-t14s-gen1-6-amd",
@@ -167,7 +175,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{50, 0, 0, 0}, {58, 1, 1, 3}, {67, 3, 0, 3}, {76, 5, 0, 3}, {85, 7, 0, 3}, {93, 128, 0, 0}},
             {{44, 0, 0, 0}, {54, 2, 0, 3}, {64, 4, 0, 3}, {74, 6, 0, 3}, {82, 7, 0, 2}, {90, 64, 0, 3}, {96, 128, 0, 0}},
             {},
-            "AMD Ryzen / Ryzen AI PRO; tuned +2C rising hysteresis to absorb brief boost temperature spikes."
+            "AMD Ryzen / Ryzen AI PRO; tuned +2C rising hysteresis to absorb brief boost temperature spikes.",
+            false, "", EcLayout::Classic
         },
         {
             "t14s-gen6-snapdragon",
@@ -186,7 +195,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{52, 0, 0, 0}, {60, 1, 1, 3}, {68, 3, 0, 3}, {76, 5, 0, 3}, {86, 128, 0, 0}},
             {{46, 0, 0, 0}, {55, 2, 0, 3}, {64, 4, 0, 3}, {74, 6, 0, 3}, {84, 128, 0, 0}},
             {},
-            "Windows on ARM64; operates exclusively via Native WMI/ACPI thermal profiles (no x86 EC port I/O)."
+            "Windows on ARM64; operates exclusively via Native WMI/ACPI thermal profiles (no x86 EC port I/O). Unverified: ARM64 uses WMI/ACPI only; no direct EC path validated.",
+            false, "", EcLayout::Classic
         },
         {
             "t15-t16-gen1-5",
@@ -205,7 +215,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {64, 3, 0, 3}, {74, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {80, 7, 0, 3}, {90, 64, 0, 3}, {95, 128, 0, 0}},
             {},
-            "16-inch enterprise workhorse (Intel & AMD); larger chassis provides extra passive headroom."
+            "16-inch enterprise workhorse (Intel & AMD); larger chassis provides extra passive headroom.",
+            false, "", EcLayout::Classic
         },
 
         // =====================================================================
@@ -228,7 +239,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{46, 0, 0, 0}, {55, 1, 0, 3}, {64, 3, 0, 3}, {73, 5, 0, 3}, {82, 7, 0, 3}, {90, 128, 0, 0}},
             {{40, 0, 0, 0}, {48, 2, 0, 2}, {58, 4, 0, 3}, {68, 6, 0, 3}, {77, 7, 0, 2}, {85, 64, 0, 3}, {93, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 3}, {62, 4, 0, 3}, {72, 6, 0, 3}, {80, 7, 0, 2}, {88, 128, 0, 0}},
-            "Thin mobile workstation with Vapor Chamber (Gen 4+); dual-fan EC 0x31 selector (CPU + RTX)."
+            "Thin mobile workstation with Vapor Chamber (Gen 4+); dual-fan EC 0x31 selector (CPU + RTX).",
+            false, "", EcLayout::Classic
         },
         {
             "p1-gen7-9-ultra",
@@ -247,7 +259,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {64, 3, 0, 3}, {74, 5, 0, 3}, {82, 7, 0, 3}, {91, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {78, 7, 0, 2}, {86, 64, 0, 3}, {94, 128, 0, 0}},
             {{44, 0, 0, 0}, {54, 2, 0, 3}, {64, 4, 0, 3}, {74, 6, 0, 3}, {82, 7, 0, 2}, {90, 128, 0, 0}},
-            "Core Ultra H + RTX Ada/Blackwell; liquid metal + vapor chamber; supports independent Fan 1/2 tuning."
+            "Core Ultra H + RTX Ada/Blackwell; liquid metal + vapor chamber; supports independent Fan 1/2 tuning. Unverified: 2024+ EC layouts vary; see kernel bug 221228. Read-only until a report proves the map.",
+            false, "", EcLayout::Classic
         },
         {
             "p16-gen1-3-workstation",
@@ -266,7 +279,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{45, 0, 0, 0}, {54, 1, 0, 3}, {62, 3, 0, 3}, {72, 5, 0, 3}, {80, 7, 0, 3}, {90, 128, 0, 0}},
             {{40, 0, 0, 0}, {48, 2, 0, 2}, {56, 4, 0, 3}, {66, 6, 0, 3}, {75, 7, 0, 2}, {83, 64, 0, 3}, {92, 128, 0, 0}},
             {{40, 0, 0, 0}, {50, 2, 0, 3}, {60, 4, 0, 3}, {70, 6, 0, 3}, {78, 7, 0, 2}, {86, 128, 0, 0}},
-            "Full-power HX-class workstation with dual blowers; ideal for independent CPU (Fan 1) & GPU (Fan 2) curves."
+            "Full-power HX-class workstation with dual blowers; ideal for independent CPU (Fan 1) & GPU (Fan 2) curves. Unverified: 2024+ EC layouts vary; see kernel bug 221228. Read-only until a report proves the map.",
+            false, "", EcLayout::Classic
         },
         {
             "p14s-p16s-gen1-6",
@@ -285,7 +299,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {64, 3, 0, 3}, {74, 5, 0, 3}, {83, 7, 0, 3}, {91, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {79, 7, 0, 2}, {87, 64, 0, 3}, {94, 128, 0, 0}},
             {},
-            "Mobile workstation ultrabook; P14s Gen 5/6 Intel uses dual-fan cooling with unified EC speed control."
+            "Mobile workstation ultrabook; P14s Gen 5/6 Intel uses dual-fan cooling with unified EC speed control. Unverified: 2024+ EC layouts vary; see kernel bug 221228. Read-only until a report proves the map.",
+            false, "", EcLayout::Classic
         },
 
         // =====================================================================
@@ -308,7 +323,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{50, 0, 0, 0}, {58, 1, 1, 3}, {66, 3, 0, 3}, {76, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{44, 0, 0, 0}, {54, 2, 0, 3}, {64, 4, 0, 3}, {74, 6, 0, 3}, {82, 7, 0, 2}, {90, 128, 0, 0}},
             {},
-            "AMD Ryzen PRO ultra-compact CNC aluminum chassis; verified dual-fan EC compatibility in TPFanCtrl2."
+            "AMD Ryzen PRO ultra-compact CNC aluminum chassis; historical TPFanCtrl2 dual-fan EC layout, unverified in v3.1.",
+            false, "", EcLayout::Classic
         },
         {
             "z16-gen1-2-amd",
@@ -327,7 +343,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {65, 3, 0, 3}, {74, 5, 0, 3}, {83, 7, 0, 3}, {91, 128, 0, 0}},
             {{42, 0, 0, 0}, {50, 2, 0, 2}, {60, 4, 0, 3}, {70, 6, 0, 3}, {79, 7, 0, 2}, {88, 64, 0, 3}, {95, 128, 0, 0}},
             {{44, 0, 0, 0}, {54, 2, 0, 3}, {64, 4, 0, 3}, {74, 6, 0, 3}, {82, 7, 0, 2}, {90, 128, 0, 0}},
-            "AMD Ryzen H + Radeon RX 6500M/6550M dual-fan vapor chamber; confirmed in TPFanCtrl2."
+            "AMD Ryzen H + Radeon RX 6500M/6550M dual-fan vapor chamber; historical TPFanCtrl2 layout, unverified in v3.1.",
+            false, "", EcLayout::Classic
         },
 
         // =====================================================================
@@ -350,7 +367,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {56, 1, 0, 3}, {65, 3, 0, 3}, {74, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 2}, {62, 4, 0, 3}, {72, 6, 0, 3}, {81, 7, 0, 3}, {90, 128, 0, 0}},
             {},
-            "Enterprise value series (Intel & AMD); single blower fan with conservative BIOS thermal trip."
+            "Enterprise value series (Intel & AMD); single blower fan with conservative BIOS thermal trip. Unverified: TPACPI_FAN_NS models use 0x93/0x95, not 0x2F/0x84.",
+            false, "", EcLayout::Classic
         },
 
         // =====================================================================
@@ -373,7 +391,8 @@ const std::vector<ThinkPadModelProfile>& ModelDatabase::AllModels() {
             {{48, 0, 0, 0}, {57, 1, 0, 3}, {66, 3, 0, 3}, {75, 5, 0, 3}, {84, 7, 0, 3}, {92, 128, 0, 0}},
             {{42, 0, 0, 0}, {52, 2, 0, 2}, {62, 4, 0, 3}, {72, 6, 0, 3}, {82, 7, 0, 3}, {91, 128, 0, 0}},
             {},
-            "SMB ThinkPad E-series (Intel Core / Core Ultra & AMD Ryzen); single fan; uses Type1 EC or WMI fallback."
+            "SMB ThinkPad E-series (Intel Core / Core Ultra & AMD Ryzen); single fan; uses Type1 EC or WMI fallback. Unverified: E14 Gen 7 reports non-standard EC firmware (kernel bug 220796).",
+            false, "", EcLayout::Classic
         }
     };
     return models;
@@ -456,16 +475,14 @@ std::vector<const ThinkPadModelProfile*> ModelDatabase::FilterModels(
     return result;
 }
 
-void ModelDatabase::ApplyModelPreset(
+void ModelDatabase::SwitchThermalProfile(
     AppConfig& config,
     const ThinkPadModelProfile& model,
     ThermalProfileKind profile) {
     config.modelProfileId = model.id;
     config.thermalProfile = profile;
-    config.sensorNames = model.defaultSensorNames;
-    config.ignoreSensors = model.defaultIgnoreSensors;
 
-    // Select curve for SM1 based on requested profile, and SM2 as Performance fallback
+    // Select curve for SM1 based on requested profile, and SM2 as complementary fallback
     switch (profile) {
         case ThermalProfileKind::Whisper:
             config.smartLevels1 = model.whisperCurve;
@@ -487,22 +504,12 @@ void ModelDatabase::ApplyModelPreset(
             break;
     }
 
-    config.dualFanIndependent = model.independentDualFanControl && !model.fan2PerfCurve.empty();
-    config.manualFansLinked = !config.dualFanIndependent;
-    if (config.dualFanIndependent) {
+    if (config.dualFanIndependent && !model.fan2PerfCurve.empty()) {
         config.fan2SmartLevels1 = model.fan2PerfCurve;
         config.fan2SmartLevels2 = model.fan2PerfCurve;
-        config.fan1SensorSource = "cpu";
-        config.fan2SensorSource = "gpu";
     } else {
         config.fan2SmartLevels1 = config.smartLevels1;
         config.fan2SmartLevels2 = config.smartLevels2;
-        config.fan1SensorSource = "max";
-        config.fan2SensorSource = "max";
-    }
-
-    if (model.ecPortType == EcPortType::WmiAcpiOnly) {
-        config.transportPreference = TransportTier::NativeWmiAcpi;
     }
 
     if (config.fahrenheit) {
@@ -522,6 +529,30 @@ void ModelDatabase::ApplyModelPreset(
         toFahrCurve(config.fan2SmartLevels1);
         toFahrCurve(config.fan2SmartLevels2);
     }
+}
+
+void ModelDatabase::ApplyModelPreset(
+    AppConfig& config,
+    const ThinkPadModelProfile& model,
+    ThermalProfileKind profile) {
+    config.modelProfileId = model.id;
+    config.sensorNames = model.defaultSensorNames;
+    config.ignoreSensors = model.defaultIgnoreSensors;
+    config.dualFanIndependent = model.independentDualFanControl && !model.fan2PerfCurve.empty();
+    config.manualFansLinked = !config.dualFanIndependent;
+    if (config.dualFanIndependent) {
+        config.fan1SensorSource = "cpu";
+        config.fan2SensorSource = "gpu";
+    } else {
+        config.fan1SensorSource = "max";
+        config.fan2SensorSource = "max";
+    }
+
+    if (model.ecPortType == EcPortType::WmiAcpiOnly) {
+        config.transportPreference = TransportTier::NativeWmiAcpi;
+    }
+
+    SwitchThermalProfile(config, model, profile);
 }
 
 } // namespace tpfan

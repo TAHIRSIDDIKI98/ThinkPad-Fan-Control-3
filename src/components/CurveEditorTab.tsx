@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Volume2 } from 'lucide-react';
 import { formatFanStopLabel, snapToDiscreteFanStop } from '../engine/ecMemoryMap';
 import { SmartCurveEngine } from '../engine/smartCurveEngine';
@@ -51,6 +51,13 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  useEffect(() => {
+    if ((!config.dualFanIndependent || model.fanCount < 2) && editingCurve.startsWith('f2')) {
+      setEditingCurve('sm1');
+      setDraggingIdx(null);
+    }
+  }, [config.dualFanIndependent, model.fanCount, editingCurve]);
+
   const activeCurve: SmartLevelPoint[] =
     editingCurve === 'sm1'
       ? config.smartLevels1
@@ -60,7 +67,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
           ? config.fan2SmartLevels1
           : config.fan2SmartLevels2;
 
-  const setActiveCurve = (next: SmartLevelPoint[]) => {
+  const setActiveCurve = (next: SmartLevelPoint[]): SmartLevelPoint[] => {
     const sorted = [...next].sort((a, b) => a.tempC - b.tempC);
     onUpdateCurves(
       editingCurve === 'sm1' ? sorted : config.smartLevels1,
@@ -68,16 +75,17 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
       editingCurve === 'f2sm1' ? sorted : config.fan2SmartLevels1,
       editingCurve === 'f2sm2' ? sorted : config.fan2SmartLevels2
     );
+    return sorted;
   };
 
   const tMin = config.fahrenheit ? 85 : 30;
   const tMax = config.fahrenheit ? 220 : 105;
   const padL = 48;
-  const padR = 20;
-  const padT = 18;
-  const padB = 30;
-  const w = 680;
-  const h = 236;
+  const padR = 18;
+  const padT = 16;
+  const padB = 28;
+  const w = 600;
+  const h = 252;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
@@ -86,8 +94,9 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
   const levelToY = (lvl: number) => padT + (1 - levelToNormY(lvl)) * plotH;
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (draggingIdx === null || !svgRef.current) return;
+    if (draggingIdx === null || !svgRef.current || draggingIdx >= activeCurve.length) return;
     const rect = svgRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const relX = ((e.clientX - rect.left) / rect.width) * w;
     const relY = ((e.clientY - rect.top) / rect.height) * h;
 
@@ -97,10 +106,13 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
     const newTemp = Math.round(tMin + normX * (tMax - tMin));
     const newLvl = normYToLevel(normY);
 
-    const updated = activeCurve.map((pt, i) =>
-      i === draggingIdx ? { ...pt, tempC: newTemp, fanLevel: newLvl } : pt
-    );
-    setActiveCurve(updated);
+    const movedPoint = { ...activeCurve[draggingIdx], tempC: newTemp, fanLevel: newLvl };
+    const updated = activeCurve.map((pt, i) => (i === draggingIdx ? movedPoint : pt));
+    const sorted = setActiveCurve(updated);
+    const nextIdx = sorted.indexOf(movedPoint);
+    if (nextIdx >= 0 && nextIdx !== draggingIdx) {
+      setDraggingIdx(nextIdx);
+    }
   };
 
   const stepPath = (() => {
@@ -146,14 +158,15 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 grid grid-cols-1 gap-3">
       {/* Top Curve Preset & Target Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 flex flex-wrap items-center justify-between gap-2.5 rounded border border-[#192334] bg-[#0B1019] p-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {profiles.map(({ kind, dba }) => (
             <button
               key={kind}
               type="button"
+              aria-pressed={config.thermalProfile === kind}
               onClick={() => onApplyThermalProfile(kind)}
               className={`flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 config.thermalProfile === kind
@@ -167,8 +180,8 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded border border-[#1E293B] bg-[#070B12] p-0.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center rounded border border-[#1E293B] bg-[#070B12] p-0.5 text-xs max-w-full">
             <button
               type="button"
               onClick={() => setEditingCurve('sm1')}
@@ -237,9 +250,11 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
         </div>
       </div>
 
+      {/* Responsive CSS Grid: Side-by-side on wide desktops, stacked on compact displays */}
+      <div className="min-w-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1.02fr)_minmax(430px,0.98fr)] items-start gap-3">
       {/* Interactive Step Curve SVG Chart */}
-      <div className="rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="mb-2 flex items-center justify-between text-xs text-[#94A3B8]">
+      <div className="min-w-0 rounded border border-[#192334] bg-[#0B1019] p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#94A3B8]">
           <span>Interactive Step Curve (drag breakpoints to tune °{config.fahrenheit ? 'F' : 'C'} / EC level)</span>
           <span className="font-mono text-[#00F0FF] tabular-nums">
             Live Probe: {liveTemp}°{config.fahrenheit ? 'F' : 'C'} · ManModeExit: {config.manModeExit}°
@@ -251,6 +266,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
           className="w-full select-none touch-none rounded bg-[#070A10]"
           onPointerMove={handleSvgPointerMove}
           onPointerUp={() => setDraggingIdx(null)}
+          onPointerCancel={() => setDraggingIdx(null)}
           onPointerLeave={() => setDraggingIdx(null)}
         >
           {/* Horizontal grid lines */}
@@ -350,6 +366,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                 className="cursor-grab active:cursor-grabbing"
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
                   setDraggingIdx(i);
                 }}
               >
@@ -368,29 +385,29 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
       </div>
 
       {/* Editable Breakpoints Table */}
-      <div className="rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="mb-2 flex items-center justify-between">
+      <div className="min-w-0 rounded border border-[#192334] bg-[#0B1019] p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-[#E2E8F0]">Curve Breakpoints & Hysteresis</h3>
           <button
             type="button"
             onClick={addStep}
-            className="flex items-center gap-1 rounded border border-[#243247] bg-[#0E1624] px-2.5 py-1 text-xs font-medium text-[#00F0FF] hover:bg-[#132035] cursor-pointer"
+            className="flex items-center gap-1 rounded border border-[#243247] bg-[#0E1624] px-2.5 py-1 text-xs font-medium text-[#00F0FF] hover:bg-[#132035] cursor-pointer shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Step
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="min-w-0 overflow-x-auto">
           <table className="w-full text-left font-mono text-xs">
             <thead>
               <tr className="border-b border-[#192334] text-[#64748B]">
-                <th className="py-1.5 pr-3">Step</th>
-                <th className="py-1.5 pr-3">Threshold ({config.fahrenheit ? '°F' : '°C'})</th>
-                <th className="py-1.5 pr-3">EC Level</th>
-                <th className="py-1.5 pr-3">Hyst Up</th>
-                <th className="py-1.5 pr-3">Hyst Down</th>
-                <th className="py-1.5 text-right">Remove</th>
+                <th className="py-1.5 pr-2">Step</th>
+                <th className="py-1.5 pr-2">Thresh ({config.fahrenheit ? '°F' : '°C'})</th>
+                <th className="py-1.5 pr-2">EC Level</th>
+                <th className="py-1.5 pr-2">Up</th>
+                <th className="py-1.5 pr-2">Down</th>
+                <th className="py-1.5 text-right">Del</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#131C2B]">
@@ -401,6 +418,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
+                        aria-label={`Decrease threshold temperature for step ${i + 1}`}
                         onClick={() => adjustRow(i, { tempC: Math.max(tMin, pt.tempC - 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -409,6 +427,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                       <span className="w-10 text-center text-[#F1F5F9] tabular-nums">{pt.tempC}°</span>
                       <button
                         type="button"
+                        aria-label={`Increase threshold temperature for step ${i + 1}`}
                         onClick={() => adjustRow(i, { tempC: Math.min(tMax, pt.tempC + 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -418,6 +437,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                   </td>
                   <td className="py-1.5 pr-3">
                     <select
+                      aria-label={`EC fan level for step ${i + 1}`}
                       value={snapToDiscreteFanStop(pt.fanLevel)}
                       onChange={(e) =>
                         adjustRow(i, { fanLevel: Number.parseInt(e.target.value, 10) })
@@ -435,6 +455,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
+                        aria-label={`Decrease hyst up for step ${i + 1}`}
                         onClick={() => adjustRow(i, { hystUp: Math.max(0, pt.hystUp - 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -443,6 +464,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                       <span className="w-6 text-center tabular-nums">{pt.hystUp}</span>
                       <button
                         type="button"
+                        aria-label={`Increase hyst up for step ${i + 1}`}
                         onClick={() => adjustRow(i, { hystUp: Math.min(10, pt.hystUp + 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -454,6 +476,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
+                        aria-label={`Decrease hyst down for step ${i + 1}`}
                         onClick={() => adjustRow(i, { hystDown: Math.max(0, pt.hystDown - 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -462,6 +485,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
                       <span className="w-6 text-center tabular-nums">{pt.hystDown}</span>
                       <button
                         type="button"
+                        aria-label={`Increase hyst down for step ${i + 1}`}
                         onClick={() => adjustRow(i, { hystDown: Math.min(15, pt.hystDown + 1) })}
                         className="rounded border border-[#243247] px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                       >
@@ -485,6 +509,7 @@ export const CurveEditorTab: React.FC<CurveEditorTabProps> = ({
             </tbody>
           </table>
         </div>
+      </div>
       </div>
     </div>
   );

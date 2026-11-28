@@ -35,10 +35,10 @@ export const IniValidatorTab: React.FC<IniValidatorTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="min-w-0 grid grid-cols-1 gap-4 xl:grid-cols-2">
       {/* Validation Issues Panel */}
-      <div className="space-y-3 rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="flex items-center justify-between border-b border-[#192334] pb-2">
+      <div className="min-w-0 space-y-3 rounded border border-[#192334] bg-[#0B1019] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192334] pb-2">
           <div>
             <h3 className="text-xs font-semibold text-[#F1F5F9]">Safety & Schema Audit</h3>
             <p className="font-mono text-[11px] text-[#94A3B8] tabular-nums">
@@ -92,8 +92,8 @@ export const IniValidatorTab: React.FC<IniValidatorTabProps> = ({
       </div>
 
       {/* Live INI Editor & Export Preview */}
-      <div className="flex flex-col rounded border border-[#192334] bg-[#0B1019] p-3">
-        <div className="mb-2 flex items-center justify-between">
+      <div className="min-w-0 flex flex-col rounded border border-[#192334] bg-[#0B1019] p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-mono text-xs font-semibold text-[#E2E8F0]">TPFanControl.ini</h3>
           <div className="flex items-center gap-2">
             <button

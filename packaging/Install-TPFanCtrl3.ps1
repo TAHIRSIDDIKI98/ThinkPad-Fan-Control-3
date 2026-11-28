@@ -3,13 +3,14 @@
     Installs TPFanCtrl3.exe into Program Files, creates a Start Menu shortcut, and optionally installs the Session-0 Service.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\Install-TPFanCtrl3.ps1
-    powershell -ExecutionPolicy Bypass -File .\Install-TPFanCtrl3.ps1 -InstallService
+    powershell -ExecutionPolicy Bypass -File .\Install-TPFanCtrl3.ps1 -InstallService -EnableAutoStart
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = "$env:ProgramFiles\TPFanCtrl3",
     [switch]$InstallService,
-    [switch]$CreateDesktopShortcut
+    [switch]$CreateDesktopShortcut,
+    [switch]$EnableAutoStart
 )
 
 Set-StrictMode -Version Latest
@@ -85,6 +86,16 @@ if ($InstallService) {
         Write-Warning "TPFanCtrl3 service installation returned exit code $LASTEXITCODE."
     } else {
         Write-Host "    Service 'TPFanCtrl3' registered. Start it with: Start-Service TPFanCtrl3" -ForegroundColor Green
+    }
+}
+
+if ($EnableAutoStart) {
+    Write-Host "==> Registering elevated Windows sign-in scheduled task (TPFanCtrl3)..." -ForegroundColor Cyan
+    & schtasks.exe /Create /F /TN "TPFanCtrl3" /SC ONLOGON /RL HIGHEST /TR "`"$destExe`"" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Scheduled task registration returned exit code $LASTEXITCODE."
+    } else {
+        Write-Host "    Auto-start scheduled task 'TPFanCtrl3' registered (ONLOGON, HIGHEST)." -ForegroundColor Green
     }
 }
 

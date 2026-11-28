@@ -2,6 +2,7 @@
 
 #include "Types.hpp"
 #include <string>
+#include <vector>
 
 namespace tpfan {
 

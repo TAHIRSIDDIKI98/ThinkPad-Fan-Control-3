@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TPFanCtrl3 VERSION 3.0.0 LANGUAGES CXX)
+project(TPFanCtrl3 VERSION 3.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,24 +29,36 @@ if(WIN32)
 endif()
 
 add_library(tpfanctrl3_core STATIC
+    src/core/EcDiagnostics.cpp
     src/core/EcMemoryMap.cpp
     src/core/FileLogger.cpp
     src/core/FrameBudgetMonitor.cpp
-    src/core/ModelDatabase.cpp
+    src/core/HttpClient.cpp
     src/core/IniConfig.cpp
+    src/core/ModelDatabase.cpp
     src/core/SmartCurveEngine.cpp
+    src/core/ThermalFeatures.cpp
+    src/core/UpdateCheck.cpp
     src/hal/VirtualEcTransport.cpp
 )
 target_include_directories(tpfanctrl3_core PUBLIC src)
+if(WIN32)
+    target_link_libraries(tpfanctrl3_core PUBLIC winhttp bcrypt wintrust)
+endif()
 
 if(WIN32)
     add_executable(TPFanCtrl3 WIN32
         src/win/main.cpp
-        src/win/TrayIconHost.cpp
+        src/win/AutoStart.cpp
         src/win/ClassicDialogWindow.cpp
+        src/win/EcOwnership.cpp
         src/win/MiniHudWindow.cpp
         src/win/ModernConsoleWindow.cpp
+        src/win/SetupWizard.cpp
         src/win/ThermalGlitchEffect.cpp
+        src/win/TrayIconHost.cpp
+        src/win/WatchdogProcess.cpp
+        src/win/WinSystemGuards.cpp
         src/hal/WinAcpiWmiTransport.cpp
         src/hal/DynamicEcPortTransport.cpp
         res/TPFanCtrl3.rc
@@ -69,6 +81,10 @@ if(WIN32)
         shell32
         user32
         gdi32
+        version
+        winhttp
+        bcrypt
+        wintrust
     )
     # res/TPFanCtrl3.rc embeds the PerMonitorV2 DPI + Common-Controls v6 manifest as
     # RT_MANIFEST, so the linker must not generate and embed a second one.

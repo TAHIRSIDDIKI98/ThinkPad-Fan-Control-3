@@ -1,0 +1,28 @@
+{
+  "tag_name": "3.1.0",
+  "name": "TPFanCtrl3 v3.1.0 Verified",
+  "html_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/tag/3.1.0",
+  "body": "TPFanCtrl3 v3.1.0 Verified release with external watchdog, per-model EC truth gating, and Inno Setup installer.",
+  "assets": [
+    {
+      "name": "TPFanCtrl3-3.1.0-setup.exe",
+      "browser_download_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe"
+    },
+    {
+      "name": "TPFanCtrl3-3.1.0-setup-arm64.exe",
+      "browser_download_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe"
+    },
+    {
+      "name": "TPFanCtrl3-v3.1.0-win-x64.zip",
+      "browser_download_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-v3.1.0-win-x64.zip"
+    },
+    {
+      "name": "TPFanCtrl3.exe",
+      "browser_download_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3.exe"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "browser_download_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/SHA256SUMS.txt"
+    }
+  ]
+}

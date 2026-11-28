@@ -29,6 +29,11 @@ public:
         AppConfig& config,
         const ThinkPadModelProfile& model,
         ThermalProfileKind profile);
+
+    static void SwitchThermalProfile(
+        AppConfig& config,
+        const ThinkPadModelProfile& model,
+        ThermalProfileKind profile);
 };
 
 } // namespace tpfan

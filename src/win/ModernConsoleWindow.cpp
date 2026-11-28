@@ -128,7 +128,7 @@ bool ModernConsoleWindow::Create(HINSTANCE hInstance, WindowCallbacks callbacks,
     hwnd_ = CreateWindowExW(
         exStyle,
         wc.lpszClassName,
-        L"TPFanCtrl3 — ThinkPad Cyberpunk Thermal Console (2020–2026)",
+        L"TPFanCtrl3 v3.1 — ThinkPad Verified Thermal Console (2020–2026)",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 1300, 830,
         nullptr, nullptr, hInstance_, this);
@@ -217,6 +217,106 @@ void ModernConsoleWindow::SyncFromState(
     }
     lastEmergencyState_ = snap.emergencyActive;
     lastEmergencyFault_ = snap.fanHardwareFailure;
+
+    if (model.modelName != model_.modelName || wModelName_.empty()) {
+        wModelName_ = ToWide(model.modelName);
+    }
+    if (snap.transportLabel != snap_.transportLabel || wTransportLabel_.empty()) {
+        wTransportLabel_ = ToWide(snap.transportLabel);
+    }
+    if (snap.statusLine != snap_.statusLine) {
+        wStatusLine_ = ToWide(snap.statusLine);
+    }
+    const std::string& nextHwDetail = snap.lastHardwareDetail.empty()
+        ? ("Transport: " + snap.transportLabel)
+        : snap.lastHardwareDetail;
+    const std::string& prevHwDetail = snap_.lastHardwareDetail.empty()
+        ? ("Transport: " + snap_.transportLabel)
+        : snap_.lastHardwareDetail;
+    if (nextHwDetail != prevHwDetail || wLastHwDetail_.empty()) {
+        wLastHwDetail_ = ToWide(nextHwDetail);
+    }
+    if (snap.ecLayoutLabel != snap_.ecLayoutLabel || wEcLayoutLabel_.empty()) {
+        wEcLayoutLabel_ = ToWide(snap.ecLayoutLabel);
+    }
+    const std::string& nextPawn = snap.pawnioVersion.empty() ? std::string("not installed") : snap.pawnioVersion;
+    const std::string& prevPawn = snap_.pawnioVersion.empty() ? std::string("not installed") : snap_.pawnioVersion;
+    if (nextPawn != prevPawn || wPawnioVer_.empty()) {
+        wPawnioVer_ = ToWide(nextPawn);
+    }
+    if (snap.controlOwner != snap_.controlOwner || wControlOwner_.empty()) {
+        wControlOwner_ = ToWide(snap.controlOwner);
+    }
+    if (snap.conflictWarning != snap_.conflictWarning) {
+        wConflictWarn_ = ToWide(snap.conflictWarning);
+    }
+    if (snap.emergencyReason != snap_.emergencyReason) {
+        wEmergencyReason_ = ToWide(snap.emergencyReason);
+    }
+
+    for (size_t i = 0; i < snap.sensors.size(); ++i) {
+        if (snap.sensors[i].name != snap_.sensors[i].name ||
+            snap.sensors[i].ecAddr != snap_.sensors[i].ecAddr ||
+            wSensorTags_[i].empty()) {
+            char rowLeft[32];
+            std::snprintf(rowLeft, sizeof(rowLeft), "%02X %-3s", snap.sensors[i].ecAddr, snap.sensors[i].name.c_str());
+            wSensorTags_[i] = ToWide(rowLeft);
+        }
+    }
+
+    if (snap.logs.size() != snap_.logs.size() ||
+        (!snap.logs.empty() && !snap_.logs.empty() && snap.logs.back() != snap_.logs.back())) {
+        const size_t startLog = snap.logs.size() > 5 ? snap.logs.size() - 5 : 0;
+        wLogs_.clear();
+        wLogs_.reserve(snap.logs.size() - startLog);
+        for (size_t i = startLog; i < snap.logs.size(); ++i) {
+            wLogs_.push_back(ToWide(snap.logs[i]));
+        }
+    }
+
+    if (snap.emergencyLog.size() != snap_.emergencyLog.size() ||
+        (!snap.emergencyLog.empty() && !snap_.emergencyLog.empty() && snap.emergencyLog.back() != snap_.emergencyLog.back())) {
+        wEmergencyLogs_.clear();
+        wEmergencyLogs_.reserve(snap.emergencyLog.size());
+        for (const auto& el : snap.emergencyLog) {
+            wEmergencyLogs_.push_back(ToWide(el));
+        }
+    }
+
+    if (iniPreview != iniPreview_) {
+        wIniLines_.clear();
+        std::istringstream iss(iniPreview);
+        std::string line;
+        while (std::getline(iss, line)) {
+            wIniLines_.push_back(ToWide(line));
+        }
+    }
+
+    bool issuesChanged = (validation.issues.size() != wValidationIssues_.size());
+    if (!issuesChanged) {
+        for (size_t i = 0; i < validation.issues.size(); ++i) {
+            if (validation.issues[i].field != wValidationIssues_[i].field ||
+                validation.issues[i].message != wValidationIssues_[i].message) {
+                issuesChanged = true;
+                break;
+            }
+        }
+    }
+    if (issuesChanged) {
+        wValidationIssues_.clear();
+        wValidationIssues_.reserve(validation.issues.size());
+        for (const auto& iss : validation.issues) {
+            std::wstring prefix = L"[PASS] ";
+            if (iss.severity == ValidationSeverity::Error) prefix = L"[ERR]  ";
+            else if (iss.severity == ValidationSeverity::Warning) prefix = L"[WARN] ";
+            wValidationIssues_.push_back({
+                prefix + ToWide(iss.field + ": " + iss.message),
+                ToWide(iss.suggestion),
+                iss.field,
+                iss.message
+            });
+        }
+    }
 
     snap_ = snap;
     cfg_ = cfg;
@@ -947,8 +1047,8 @@ void ModernConsoleWindow::Render() {
         metaRight -= (toastW + 8.0f);
     }
 
-    std::wstring headerMeta = L"TPFANCTRL3 · " + ToWide(model_.modelName) + L" · " +
-                              ToWide(snap_.transportLabel) + L" · " +
+    std::wstring headerMeta = L"TPFANCTRL3 · " + wModelName_ + L" · " +
+                              wTransportLabel_ + L" · " +
                               (snap_.onAcPower ? L"AC" : L"BAT");
     if (!snap_.isElevated) {
         headerMeta += L" · [STD USER]";
@@ -1025,9 +1125,7 @@ void ModernConsoleWindow::Render() {
         }
         hitRects_.push_back({labelHit, "toggle_ignore", s.index, 0, s.name, false});
 
-        char rowLeft[32];
-        std::snprintf(rowLeft, sizeof(rowLeft), "%02X %-3s", s.ecAddr, s.name.c_str());
-        DrawTextStr(ToWide(rowLeft), D2D1::RectF(22.0f, sy, 85.0f, sy + 20.0f),
+        DrawTextStr(wSensorTags_[static_cast<size_t>(s.index)], D2D1::RectF(22.0f, sy, 85.0f, sy + 20.0f),
                     fmtMonoSmall_, s.ignored ? brMuted_ : brText_);
 
         // Spectrum Gradient Heatmap Bar
@@ -1301,7 +1399,18 @@ void ModernConsoleWindow::Render() {
         const float liveX = mapX(static_cast<float>(dispMax));
         rt_->DrawLine(D2D1::Point2F(liveX, chartY), D2D1::Point2F(liveX, chartY + chartH), brCrimsonGlow_, 5.0f);
         rt_->DrawLine(D2D1::Point2F(liveX, chartY), D2D1::Point2F(liveX, chartY + chartH), brCrimson_, 1.5f);
-        const std::wstring hudTxt = L"PROBE " + std::to_wstring(dispMax) + uStr + L"  ·  DRAG NODES TO EDIT";
+        if (cfg_.tempSmoothingAlpha < 0.99 && snap_.smoothedControlTempC > 0) {
+            const int dispSmooth = FromInternalCelsius(snap_.smoothedControlTempC, cfg_.fahrenheit);
+            const float smoothX = mapX(static_cast<float>(dispSmooth));
+            for (float dy = chartY + 6.0f; dy < chartY + chartH - 4.0f; dy += 8.0f) {
+                rt_->DrawLine(D2D1::Point2F(smoothX, dy), D2D1::Point2F(smoothX, std::min(dy + 4.0f, chartY + chartH)), brMint_, 1.5f);
+            }
+        }
+        std::wstring hudTxt = L"RAW " + std::to_wstring(dispMax) + uStr;
+        if (cfg_.tempSmoothingAlpha < 0.99 && snap_.smoothedControlTempC > 0) {
+            hudTxt += L" · SMOOTH " + std::to_wstring(FromInternalCelsius(snap_.smoothedControlTempC, cfg_.fahrenheit)) + uStr;
+        }
+        hudTxt += L" · DRAG NODES";
         DrawTextStr(hudTxt, D2D1::RectF(chartX + 8.0f, chartY + 4.0f, chartX + chartW - 8.0f, chartY + 22.0f),
                     fmtMonoSmall_, brMuted_, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
@@ -1312,9 +1421,10 @@ void ModernConsoleWindow::Render() {
         drawButton({contentRight - 66.0f, chartY - 6.0f, contentRight, chartY + 18.0f},
                    L"+ Step", false, false, "add_step", selectedCurveFan_);
 
+        const float studioTop = stageBottom - 98.0f;
+        const float safetyTop = stageBottom - 64.0f;
         float ry = chartY + 24.0f;
-        const float safetyTop = stageBottom - 66.0f;
-        for (int i = 0; i < static_cast<int>(activeCurve.size()) && ry + 26.0f < safetyTop - 4.0f; ++i) {
+        for (int i = 0; i < static_cast<int>(activeCurve.size()) && ry + 26.0f < studioTop - 4.0f; ++i) {
             const auto& pt = activeCurve[static_cast<size_t>(i)];
             char lbl[48];
             std::snprintf(lbl, sizeof(lbl), "%d%s %-5s H+%d/-%d",
@@ -1335,11 +1445,35 @@ void ModernConsoleWindow::Render() {
             ry += 28.0f;
         }
 
+        // Calibration / Anti-Yoyo DSP / Quiet Timer Studio Strip
+        const float sw3 = (contentRight - tblX - 12.0f) / 3.0f;
+        std::wstring calLbl = snap_.calibrationActive
+            ? (L"Abort Cal (" + std::to_wstring(snap_.calibrationProgress) + L"%)")
+            : L"Auto-Calibrate";
+        drawButton({tblX, studioTop, tblX + sw3, studioTop + 26.0f},
+                   calLbl, snap_.calibrationActive, false, "start_calib", 0, 0, "", brCyan_);
+        const bool smoothOn = (cfg_.tempSmoothingAlpha < 0.99);
+        drawButton({tblX + sw3 + 6.0f, studioTop, tblX + sw3 * 2.0f + 6.0f, studioTop + 26.0f},
+                   smoothOn ? L"Anti-Yoyo: ON" : L"Anti-Yoyo: OFF", smoothOn, false, "toggle_smooth", 0, 0, "", brMint_);
+        std::wstring quietLbl = (snap_.quietTimerRemainingSec > 0)
+            ? (L"Quiet " + std::to_wstring((snap_.quietTimerRemainingSec + 59) / 60) + L"m")
+            : L"Quiet 15m";
+        drawButton({tblX + (sw3 + 6.0f) * 2.0f, studioTop, contentRight, studioTop + 26.0f},
+                   quietLbl, snap_.quietTimerRemainingSec > 0, false, "toggle_quiet", 15, 0, "", brYellow_);
+
         // Compact Safety Limits & AC/BAT Auto-Switch Profile Strip
         const D2D1_RECT_F safetyBox{tblX, safetyTop, contentRight, stageBottom - 10.0f};
         FillChamferedPanel(safetyBox, 6.0f, brWell_, brBorder_, nullptr);
-        DrawTextStr(L"SAFETY LIMITS & POWER PROFILES", D2D1::RectF(tblX + 8.0f, safetyTop + 3.0f, contentRight - 8.0f, safetyTop + 19.0f),
-                    fmtMonoSmall_, brMuted_);
+        std::wstring limTitle = L"SAFETY LIMITS & POWER PROFILES";
+        if (!snap_.fanDriftWarning.empty()) {
+            limTitle = ToWide(snap_.fanDriftWarning);
+        } else if (snap_.calibrationActive) {
+            limTitle = L"CALIBRATING FAN STOPS (" + std::to_wstring(snap_.calibrationProgress) + L"%) — DO NOT CLOSE";
+        } else if (!snap_.activeProcessRule.empty()) {
+            limTitle = L"APP RULE: " + ToWide(snap_.activeProcessRule);
+        }
+        DrawTextStr(limTitle, D2D1::RectF(tblX + 8.0f, safetyTop + 3.0f, contentRight - 8.0f, safetyTop + 19.0f),
+                    fmtMonoSmall_, !snap_.fanDriftWarning.empty() ? brCrimson_ : brMuted_);
 
         const float srY0 = safetyTop + 22.0f;
         const float srY1 = srY0 + 22.0f;
@@ -1419,26 +1553,24 @@ void ModernConsoleWindow::Render() {
                     fmtUiBold_, brMuted_);
 
         float vy = contentTop + 28.0f;
-        for (const auto& iss : validation_.issues) {
+        for (size_t i = 0; i < validation_.issues.size(); ++i) {
             if (vy + 54.0f > stageBottom - 10.0f) break;
+            const auto& iss = validation_.issues[i];
             D2D1_RECT_F vr{mainX + 16.0f, vy, splitX - 10.0f, vy + 48.0f};
             FillChamferedPanel(vr, 6.0f, brWell_, brBorder_, nullptr);
 
             ID2D1SolidColorBrush* sBr = brMint_;
-            std::wstring prefix = L"[PASS] ";
-            if (iss.severity == ValidationSeverity::Error) {
-                sBr = brCrimson_;
-                prefix = L"[ERR]  ";
-            } else if (iss.severity == ValidationSeverity::Warning) {
-                sBr = brYellow_;
-                prefix = L"[WARN] ";
-            }
+            if (iss.severity == ValidationSeverity::Error) sBr = brCrimson_;
+            else if (iss.severity == ValidationSeverity::Warning) sBr = brYellow_;
+
             const bool fixable = (iss.severity != ValidationSeverity::Info && !iss.code.empty());
             const float textRight = fixable ? (splitX - 66.0f) : (splitX - 18.0f);
-            DrawTextStr(prefix + ToWide(iss.field + ": " + iss.message),
-                        D2D1::RectF(mainX + 24.0f, vy + 2.0f, textRight, vy + 24.0f), fmtUiBold_, sBr);
-            DrawTextStr(ToWide(iss.suggestion),
-                        D2D1::RectF(mainX + 24.0f, vy + 24.0f, textRight, vy + 44.0f), fmtUi_, brMuted_);
+            if (i < wValidationIssues_.size()) {
+                DrawTextStr(wValidationIssues_[i].title,
+                            D2D1::RectF(mainX + 24.0f, vy + 2.0f, textRight, vy + 24.0f), fmtUiBold_, sBr);
+                DrawTextStr(wValidationIssues_[i].suggestion,
+                            D2D1::RectF(mainX + 24.0f, vy + 24.0f, textRight, vy + 44.0f), fmtUi_, brMuted_);
+            }
             if (fixable) {
                 drawButton({splitX - 62.0f, vy + 10.0f, splitX - 18.0f, vy + 38.0f},
                            L"Fix", false, iss.severity == ValidationSeverity::Error,
@@ -1469,13 +1601,10 @@ void ModernConsoleWindow::Render() {
         D2D1_RECT_F previewBox{splitX + 8.0f, contentTop + 28.0f, contentRight, stageBottom - 12.0f};
         FillChamferedPanel(previewBox, 6.0f, brWell_, brBorder_, nullptr);
 
-        std::istringstream iss(iniPreview_);
-        std::string line;
-        int lineNum = 0;
         float py = contentTop + 34.0f;
-        while (std::getline(iss, line) && py + 16.0f < stageBottom - 14.0f) {
-            if (lineNum++ < iniScroll_) continue;
-            DrawTextStr(ToWide(line), D2D1::RectF(splitX + 16.0f, py, contentRight - 8.0f, py + 16.0f),
+        for (size_t li = static_cast<size_t>(std::max(0, iniScroll_));
+             li < wIniLines_.size() && py + 16.0f < stageBottom - 14.0f; ++li) {
+            DrawTextStr(wIniLines_[li], D2D1::RectF(splitX + 16.0f, py, contentRight - 8.0f, py + 16.0f),
                         fmtMonoSmall_, brText_);
             py += 16.0f;
         }
@@ -1535,10 +1664,7 @@ void ModernConsoleWindow::Render() {
 
         if (hy + 22.0f < stageBottom - 16.0f) {
             rt_->DrawLine(D2D1::Point2F(mainX + 24.0f, hy + 2.0f), D2D1::Point2F(splitX - 18.0f, hy + 2.0f), brBorder_, 1.0f);
-            const std::wstring hwDetail = ToWide(snap_.lastHardwareDetail.empty()
-                ? ("Transport: " + snap_.transportLabel)
-                : snap_.lastHardwareDetail);
-            DrawTextStr(hwDetail, D2D1::RectF(mainX + 26.0f, hy + 6.0f, splitX - 18.0f, stageBottom - 16.0f),
+            DrawTextStr(wLastHwDetail_, D2D1::RectF(mainX + 26.0f, hy + 6.0f, splitX - 18.0f, stageBottom - 16.0f),
                         fmtMonoSmall_, snap_.readErrorCount > 0 ? brCrimson_ : brMuted_);
         }
 
@@ -1556,99 +1682,133 @@ void ModernConsoleWindow::Render() {
         const float bx1 = contentRight - 10.0f;
         const float bwTotal = std::max(240.0f, bx1 - bx0);
 
+        // W6 Verified / Layout / PawnIO / Watchdog / Owner Status Strip (above PRIV row)
+        const bool writeGated = (!snap_.modelVerified && !cfg_.allowUnverifiedWrites) || (snap_.controlOwner == "READ-ONLY");
+        static const std::wstring kUnverifiedOwner = L"Read-only (unverified)";
+        const std::wstring& ownerDisp = (!snap_.modelVerified && !cfg_.allowUnverifiedWrites)
+            ? kUnverifiedOwner
+            : wControlOwner_;
+        const std::wstring wdStr = (snap_.activeTransport == TransportTier::DirectEc)
+            ? (snap_.watchdogAlive ? L"ALIVE" : L"DEAD")
+            : L"N/A";
+        const std::wstring stripTxt =
+            std::wstring(L"MODEL: ") + (snap_.modelVerified ? L"Verified" : L"Unverified") +
+            L" · LAYOUT: " + wEcLayoutLabel_ +
+            L" · PAWNIO: " + wPawnioVer_ +
+            L" · WATCHDOG: " + wdStr +
+            L" · OWNER: " + ownerDisp;
+
+        const bool stripCritical = (snap_.ecLayoutLabel.find("Unknown") != std::string::npos) ||
+                                   (snap_.activeTransport == TransportTier::DirectEc && !snap_.watchdogAlive);
+        ID2D1SolidColorBrush* stripBr = stripCritical ? brCrimson_
+            : (writeGated || !snap_.modelVerified ? brYellow_ : brMint_);
+        DrawTextStr(stripTxt, D2D1::RectF(bx0, y0 + 3.0f, bx1, y0 + 20.0f), fmtMonoSmall_, stripBr);
+
         // 1. Elevation & Hardware Bridge Row
         std::wstring privTxt = std::wstring(snap_.isElevated ? L"PRIV: ADMIN" : L"PRIV: STD USER") +
-                               L" · " + (cfg_.activeMode == 0 ? L"PASSIVE (Active=0)" : L"ACTIVE") +
-                               L" · " + ToWide(snap_.transportLabel);
-        DrawTextStr(privTxt, D2D1::RectF(bx0, y0 + 6.0f, bx1, y0 + 24.0f),
+                               L" · " + (cfg_.activeMode == 0 ? L"PASSIVE" : L"ACTIVE") +
+                               L" · " + wTransportLabel_;
+        const bool showTakeCtrl = (snap_.controlOwner == "READ-ONLY" && snap_.serviceRunning);
+        DrawTextStr(privTxt, D2D1::RectF(bx0, y0 + 21.0f, showTakeCtrl ? (bx1 - 92.0f) : bx1, y0 + 37.0f),
                     fmtMonoSmall_, snap_.isElevated ? brMint_ : brYellow_);
-
-        const float w3 = (bwTotal - 12.0f) / 3.0f;
-        drawButton({bx0, y0 + 26.0f, bx0 + w3, y0 + 52.0f},
-                   snap_.isElevated ? L"Admin Active" : L"Elevate (UAC)",
-                   snap_.isElevated, !snap_.isElevated, "elevate", 0, 0, "", brMint_);
-        drawButton({bx0 + w3 + 6.0f, y0 + 26.0f, bx0 + w3 * 2.0f + 6.0f, y0 + 52.0f},
-                   L"Re-probe EC", false, false, "reprobe", 0, 0, "", brCyan_);
-        drawButton({bx0 + (w3 + 6.0f) * 2.0f, y0 + 26.0f, bx1, y0 + 52.0f},
-                   L"App Folder", false, false, "open_folder");
-
-        // 2. Windows Service Row
-        std::wstring svcTxt = L"SERVICE (TPFanCtrl3): ";
-        svcTxt += snap_.serviceRunning ? L"RUNNING (Session 0)"
-                                       : (snap_.serviceInstalled ? L"STOPPED" : L"NOT INSTALLED");
-        DrawTextStr(svcTxt, D2D1::RectF(bx0, y0 + 58.0f, bx1, y0 + 76.0f),
-                    fmtMonoSmall_, snap_.serviceRunning ? brMint_ : brMuted_);
+        if (showTakeCtrl) {
+            drawButton({bx1 - 88.0f, y0 + 20.0f, bx1, y0 + 37.0f}, L"Take Control", false, true, "take_control");
+        }
 
         const float w4 = (bwTotal - 18.0f) / 4.0f;
-        drawButton({bx0, y0 + 78.0f, bx0 + w4, y0 + 104.0f},
+        drawButton({bx0, y0 + 40.0f, bx0 + w4, y0 + 64.0f},
+                   snap_.isElevated ? L"Admin Active" : L"Elevate (UAC)",
+                   snap_.isElevated, !snap_.isElevated, "elevate", 0, 0, "", brMint_);
+        drawButton({bx0 + (w4 + 6.0f), y0 + 40.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 64.0f},
+                   L"Re-probe EC", false, false, "reprobe", 0, 0, "", brCyan_);
+        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 40.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 64.0f},
+                   L"EC Report", false, false, "ec_report", 0, 0, "", brYellow_);
+        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 40.0f, bx1, y0 + 64.0f},
+                   L"App Folder", false, false, "open_folder");
+
+        // 2. Windows Service Row + Conflict Scanner Advisory
+        std::wstring svcTxt = L"SVC: ";
+        svcTxt += snap_.serviceRunning ? L"RUNNING (Sess0)"
+                                       : (snap_.serviceInstalled ? L"STOPPED" : L"NONE");
+        if (!wConflictWarn_.empty()) {
+            svcTxt += L" · " + wConflictWarn_;
+        }
+        DrawTextStr(svcTxt, D2D1::RectF(bx0, y0 + 68.0f, bx1, y0 + 84.0f),
+                    fmtMonoSmall_, !snap_.conflictWarning.empty() ? brYellow_ : (snap_.serviceRunning ? brMint_ : brMuted_));
+
+        drawButton({bx0, y0 + 86.0f, bx0 + w4, y0 + 110.0f},
                    snap_.serviceInstalled ? L"Update Svc" : L"Install Svc",
                    snap_.serviceInstalled, false, "svc_cmd", 0, 0, "", brCyan_);
-        drawButton({bx0 + (w4 + 6.0f), y0 + 78.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 104.0f},
+        drawButton({bx0 + (w4 + 6.0f), y0 + 86.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 110.0f},
                    L"Start", snap_.serviceRunning, false, "svc_cmd", 1, 0, "", brMint_);
-        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 78.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 104.0f},
+        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 86.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 110.0f},
                    L"Stop", false, false, "svc_cmd", 2, 0, "", brYellow_);
-        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 78.0f, bx1, y0 + 104.0f},
+        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 86.0f, bx1, y0 + 110.0f},
                    L"Remove", false, false, "svc_cmd", 3, 0, "", brCrimson_);
 
-        // 3. Runtime EC & OS Integration Row
-        DrawTextStr(L"RUNTIME EC & OS OPTIONS", D2D1::RectF(bx0, y0 + 110.0f, bx1, y0 + 128.0f),
-                    fmtMonoSmall_, brMuted_);
+        // 3. Runtime EC, Auto-Start, Wizard & Update Row
         static constexpr const wchar_t* kPrioLabels[] = {L"Idle", L"Below", L"Norm", L"Above", L"High", L"Real"};
         const std::wstring prioLbl = kPrioLabels[std::clamp(cfg_.processPriority, 0, 5)];
-        drawButton({bx0, y0 + 130.0f, bx0 + w4, y0 + 156.0f},
-                   cfg_.useTwr ? L"TWR: ON" : L"TWR: OFF",
-                   cfg_.useTwr, false, "toggle_twr", 0, 0, "", brCyan_);
-        drawButton({bx0 + (w4 + 6.0f), y0 + 130.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 156.0f},
-                   cfg_.stayOnTop ? L"Topmost: ON" : L"Topmost: OFF",
-                   cfg_.stayOnTop, false, "toggle_top", 0, 0, "", brMint_);
-        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 130.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 156.0f},
-                   !cfg_.noBallons ? L"Alerts: ON" : L"Alerts: OFF",
-                   !cfg_.noBallons, false, "toggle_balloons", 0, 0, "", brYellow_);
-        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 130.0f, bx1, y0 + 156.0f},
-                   L"Prio:" + prioLbl,
-                   cfg_.processPriority != 2, false, "cycle_prio", 0, 0, "", brCyan_);
+        DrawTextStr(L"RUNTIME · AUTO-START · SETUP · UPDATES", D2D1::RectF(bx0, y0 + 115.0f, bx1 - 76.0f, y0 + 131.0f),
+                    fmtMonoSmall_, brMuted_);
+        drawButton({bx1 - 72.0f, y0 + 114.0f, bx1, y0 + 131.0f},
+                   L"Prio:" + prioLbl, cfg_.processPriority != 2, false, "cycle_prio", 0, 0, "", brCyan_);
 
-        rt_->DrawLine(D2D1::Point2F(bx0, y0 + 163.0f), D2D1::Point2F(bx1, y0 + 163.0f), brBorder_, 1.0f);
+        const float w6 = (bwTotal - 20.0f) / 6.0f;
+        drawButton({bx0, y0 + 134.0f, bx0 + w6, y0 + 158.0f},
+                   cfg_.useTwr ? L"TWR:ON" : L"TWR", cfg_.useTwr, false, "toggle_twr", 0, 0, "", brCyan_);
+        drawButton({bx0 + (w6 + 4.0f), y0 + 134.0f, bx0 + w6 * 2.0f + 4.0f, y0 + 158.0f},
+                   cfg_.stayOnTop ? L"Top:ON" : L"Top", cfg_.stayOnTop, false, "toggle_top", 0, 0, "", brMint_);
+        drawButton({bx0 + (w6 + 4.0f) * 2.0f, y0 + 134.0f, bx0 + w6 * 3.0f + 8.0f, y0 + 158.0f},
+                   !cfg_.noBallons ? L"Alrt:ON" : L"Muted", !cfg_.noBallons, false, "toggle_balloons", 0, 0, "", brYellow_);
+        drawButton({bx0 + (w6 + 4.0f) * 3.0f, y0 + 134.0f, bx0 + w6 * 4.0f + 12.0f, y0 + 158.0f},
+                   cfg_.startWithWindows ? L"Auto:ON" : L"Auto:OFF", cfg_.startWithWindows, false, "toggle_autostart", 0, 0, "", brMint_);
+        drawButton({bx0 + (w6 + 4.0f) * 4.0f, y0 + 134.0f, bx0 + w6 * 5.0f + 16.0f, y0 + 158.0f},
+                   L"Wizard", false, false, "run_wizard", 0, 0, "", brCyan_);
+        drawButton({bx0 + (w6 + 4.0f) * 5.0f, y0 + 134.0f, bx1, y0 + 158.0f},
+                   L"Updates", false, false, "check_updates", 0, 0, "", brYellow_);
+
+        rt_->DrawLine(D2D1::Point2F(bx0, y0 + 164.0f), D2D1::Point2F(bx1, y0 + 164.0f), brBorder_, 1.0f);
 
         // 4. Compact Optional Curve Test Harness (Dry-Run)
         const bool simEnabled = snap_.sandboxActive || (snap_.activeTransport == TransportTier::VirtualDryRun);
         DrawTextStr(L"CURVE TEST HARNESS (OPT. VIRTUAL DRY-RUN)",
-                    D2D1::RectF(bx0, y0 + 168.0f, bx1, y0 + 186.0f),
+                    D2D1::RectF(bx0, y0 + 169.0f, bx1, y0 + 185.0f),
                     fmtMonoSmall_, simEnabled ? brYellow_ : brMuted_);
-        drawButton({bx0, y0 + 188.0f, bx0 + w4, y0 + 214.0f},
+        drawButton({bx0, y0 + 187.0f, bx0 + w4, y0 + 211.0f},
                    snap_.sandboxActive ? L"Dry-Run: ON" : L"Dry-Run: OFF",
                    snap_.sandboxActive, false, "toggle_sandbox", 0, 0, "", brYellow_);
-        drawButton({bx0 + (w4 + 6.0f), y0 + 188.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 214.0f},
+        drawButton({bx0 + (w4 + 6.0f), y0 + 187.0f, bx0 + w4 * 2.0f + 6.0f, y0 + 211.0f},
                    L"EC Error", false, false, "inject_ec_err");
-        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 188.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 214.0f},
+        drawButton({bx0 + (w4 + 6.0f) * 2.0f, y0 + 187.0f, bx0 + w4 * 3.0f + 12.0f, y0 + 211.0f},
                    snap_.fanHardwareFailure ? L"Stall: ON" : L"Fan Stall", snap_.fanHardwareFailure, false,
                    "sim_fan_stall", 0, 0, "", brCrimson_);
-        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 188.0f, bx1, y0 + 214.0f},
+        drawButton({bx0 + (w4 + 6.0f) * 3.0f, y0 + 187.0f, bx1, y0 + 211.0f},
                    L"Reset Peaks", false, false, "reset_peaks");
 
-        DrawSimSlider({bx0, y0 + 222.0f, bx1, y0 + 260.0f},
+        DrawSimSlider({bx0, y0 + 218.0f, bx1, y0 + 254.0f},
                       "slider_sim_cpu", L"Test CPU Load", std::to_wstring(snap_.simCpuLoadPct) + L" %",
                       snap_.simCpuLoadPct, 0, 100, simEnabled, brCyan_, simCpuTrackRect_);
-        DrawSimSlider({bx0, y0 + 264.0f, bx1, y0 + 302.0f},
+        DrawSimSlider({bx0, y0 + 258.0f, bx1, y0 + 294.0f},
                       "slider_sim_gpu", L"Test dGPU Load", std::to_wstring(snap_.simGpuLoadPct) + L" %",
                       snap_.simGpuLoadPct, 0, 100, simEnabled, brYellow_, simGpuTrackRect_);
-        DrawSimSlider({bx0, y0 + 306.0f, bx1, y0 + 344.0f},
+        DrawSimSlider({bx0, y0 + 298.0f, bx1, y0 + 334.0f},
                       "slider_sim_amb", L"Test Ambient Intake", std::to_wstring(snap_.simAmbientC) + L" °C",
                       snap_.simAmbientC, 15, 40, simEnabled, brCrimson_, simAmbTrackRect_);
 
-        if (boxBot >= y0 + 392.0f) {
+        if (boxBot >= y0 + 372.0f) {
             const float qW = (bwTotal - 12.0f) / 3.0f;
-            drawButton({bx0, y0 + 354.0f, bx0 + qW, y0 + 382.0f},
+            drawButton({bx0, y0 + 342.0f, bx0 + qW, y0 + 368.0f},
                        L"Idle (15%)", false, false, "sim_preset", 0);
-            drawButton({bx0 + qW + 6.0f, y0 + 354.0f, bx0 + qW * 2.0f + 6.0f, y0 + 382.0f},
+            drawButton({bx0 + qW + 6.0f, y0 + 342.0f, bx0 + qW * 2.0f + 6.0f, y0 + 368.0f},
                        L"Compile (80%)", false, false, "sim_preset", 1);
-            drawButton({bx0 + (qW + 6.0f) * 2.0f, y0 + 354.0f, bx1, y0 + 382.0f},
+            drawButton({bx0 + (qW + 6.0f) * 2.0f, y0 + 342.0f, bx1, y0 + 368.0f},
                        L"Stress (100%)", false, false, "sim_preset", 2);
-            if (boxBot >= y0 + 422.0f) {
+            if (boxBot >= y0 + 404.0f) {
                 std::wstring harnessNote = simEnabled
-                    ? L"Virtual dry-run active: test curve steps, hysteresis, and safety cutoffs without writing physical EC."
-                    : L"Physical hardware bridge active. Use Re-probe EC after installing PawnIO/driver or elevating via UAC.";
-                DrawTextStr(harnessNote, D2D1::RectF(bx0, y0 + 390.0f, bx1, boxBot - 8.0f), fmtUi_, brMuted_);
+                    ? L"Virtual dry-run active: test curve steps and safety cutoffs without writing physical EC."
+                    : L"Physical bridge active. Use EC Report for hardware map diagnostics or Re-probe EC after installing PawnIO.";
+                DrawTextStr(harnessNote, D2D1::RectF(bx0, y0 + 374.0f, bx1, boxBot - 6.0f), fmtUi_, brMuted_);
             }
         }
     }
@@ -1664,49 +1824,57 @@ void ModernConsoleWindow::Render() {
     const float spX1 = 276.0f;
     const float spY1 = H - 18.0f;
     sparklineRect_ = D2D1::RectF(spX0, spY0, spX1, spY1);
-    std::wstring spTitle = L"THERMAL / RPM TRACE (60 SAMPLES)";
-    if (hoverSparklineIdx_ >= 0 && static_cast<size_t>(hoverSparklineIdx_) < snap_.tempHistory.size()) {
+    const auto& activeTemps = (historyZoom30m_ && !snap_.longTempHistory.empty()) ? snap_.longTempHistory : snap_.tempHistory;
+    const auto& activeF1Rpms = (historyZoom30m_ && !snap_.longFan1RpmHistory.empty()) ? snap_.longFan1RpmHistory : snap_.fan1RpmHistory;
+    const auto& activeF2Rpms = (historyZoom30m_ && !snap_.longFan2RpmHistory.empty()) ? snap_.longFan2RpmHistory : snap_.fan2RpmHistory;
+
+    std::wstring spTitle = historyZoom30m_ ? L"TRACE (30M)" : L"TRACE (5M / 60)";
+    if (hoverSparklineIdx_ >= 0 && static_cast<size_t>(hoverSparklineIdx_) < activeTemps.size()) {
         const size_t si = static_cast<size_t>(hoverSparklineIdx_);
-        const int sTemp = FromInternalCelsius(snap_.tempHistory[si], cfg_.fahrenheit);
-        const int sRpm = (si < snap_.fan1RpmHistory.size()) ? snap_.fan1RpmHistory[si] : 0;
+        const int sTemp = FromInternalCelsius(activeTemps[si], cfg_.fahrenheit);
+        const int sRpm = (si < activeF1Rpms.size()) ? activeF1Rpms[si] : 0;
         spTitle = L"#" + std::to_wstring(si + 1) + L" · " + std::to_wstring(sTemp) + uStr + L" · " + std::to_wstring(sRpm) + L" RPM";
     }
-    DrawTextStr(spTitle, D2D1::RectF(spX0, stageBottom + 14.0f, spX1 + 4.0f, stageBottom + 34.0f),
+    DrawTextStr(spTitle, D2D1::RectF(spX0, stageBottom + 14.0f, spX1 - 44.0f, stageBottom + 34.0f),
                 fmtMonoSmall_, (hoverSparklineIdx_ >= 0) ? brCyan_ : brMuted_);
+    drawButton({spX1 - 40.0f, stageBottom + 14.0f, spX1, stageBottom + 33.0f},
+               historyZoom30m_ ? L"30M" : L"5M", historyZoom30m_, false, "toggle_zoom", 0, 0, "", brCyan_);
+
     rt_->FillRectangle(sparklineRect_, brWell_);
     rt_->DrawRectangle(sparklineRect_, brBorder_, 1.0f);
 
-    if (snap_.tempHistory.size() >= 2) {
-        const size_t n = snap_.tempHistory.size();
+    if (activeTemps.size() >= 2) {
+        const size_t n = activeTemps.size();
+        const float denomIdx = static_cast<float>(std::max<size_t>(1, n - 1));
         for (size_t i = 1; i < n; ++i) {
-            const float x0 = spX0 + (static_cast<float>(i - 1) / 59.0f) * (spX1 - spX0);
-            const float x1 = spX0 + (static_cast<float>(i) / 59.0f) * (spX1 - spX0);
-            const float ty0 = spY1 - std::clamp(static_cast<float>(snap_.tempHistory[i - 1] - 25) / 75.0f, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
-            const float ty1 = spY1 - std::clamp(static_cast<float>(snap_.tempHistory[i] - 25) / 75.0f, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+            const float x0 = spX0 + (static_cast<float>(i - 1) / denomIdx) * (spX1 - spX0);
+            const float x1 = spX0 + (static_cast<float>(i) / denomIdx) * (spX1 - spX0);
+            const float ty0 = spY1 - std::clamp(static_cast<float>(activeTemps[i - 1] - 25) / 75.0f, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+            const float ty1 = spY1 - std::clamp(static_cast<float>(activeTemps[i] - 25) / 75.0f, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
             rt_->DrawLine(D2D1::Point2F(x0, ty0), D2D1::Point2F(x1, ty1), brCrimson_, 1.8f);
 
-            if (i < snap_.fan1RpmHistory.size()) {
+            if (i < activeF1Rpms.size()) {
                 const float denom = static_cast<float>(std::max(1, model_.maxSafeRpm1));
-                const float ry0 = spY1 - std::clamp(static_cast<float>(snap_.fan1RpmHistory[i - 1]) / denom, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
-                const float ry1 = spY1 - std::clamp(static_cast<float>(snap_.fan1RpmHistory[i]) / denom, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+                const float ry0 = spY1 - std::clamp(static_cast<float>(activeF1Rpms[i - 1]) / denom, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+                const float ry1 = spY1 - std::clamp(static_cast<float>(activeF1Rpms[i]) / denom, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
                 rt_->DrawLine(D2D1::Point2F(x0, ry0), D2D1::Point2F(x1, ry1), brCyan_, 1.5f);
             }
-            if (model_.fanCount >= 2 && i < snap_.fan2RpmHistory.size()) {
+            if (model_.fanCount >= 2 && i < activeF2Rpms.size()) {
                 const int maxR2 = model_.maxSafeRpm2 > 0 ? model_.maxSafeRpm2 : model_.maxSafeRpm1;
                 const float denom2 = static_cast<float>(std::max(1, maxR2));
-                const float r2y0 = spY1 - std::clamp(static_cast<float>(snap_.fan2RpmHistory[i - 1]) / denom2, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
-                const float r2y1 = spY1 - std::clamp(static_cast<float>(snap_.fan2RpmHistory[i]) / denom2, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+                const float r2y0 = spY1 - std::clamp(static_cast<float>(activeF2Rpms[i - 1]) / denom2, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
+                const float r2y1 = spY1 - std::clamp(static_cast<float>(activeF2Rpms[i]) / denom2, 0.0f, 1.0f) * (spY1 - spY0 - 8.0f) - 4.0f;
                 rt_->DrawLine(D2D1::Point2F(x0, r2y0), D2D1::Point2F(x1, r2y1), brYellow_, 1.3f);
             }
         }
         if (hoverSparklineIdx_ >= 0 && static_cast<size_t>(hoverSparklineIdx_) < n) {
-            const float hx = spX0 + (static_cast<float>(hoverSparklineIdx_) / 59.0f) * (spX1 - spX0);
+            const float hx = spX0 + (static_cast<float>(hoverSparklineIdx_) / denomIdx) * (spX1 - spX0);
             rt_->DrawLine(D2D1::Point2F(hx, spY0), D2D1::Point2F(hx, spY1), brCyan_, 1.0f);
         }
     }
 
     const float logLeft = 294.0f;
-    DrawTextStr(ToWide(snap_.statusLine), D2D1::RectF(logLeft, stageBottom + 14.0f, W - 412.0f, stageBottom + 36.0f),
+    DrawTextStr(wStatusLine_, D2D1::RectF(logLeft, stageBottom + 14.0f, W - 412.0f, stageBottom + 36.0f),
                 fmtMonoSmall_, brText_);
 
     wchar_t hudStatsBuf[64]{};
@@ -1728,9 +1896,8 @@ void ModernConsoleWindow::Render() {
     rt_->DrawLine(D2D1::Point2F(logLeft, stageBottom + 40.0f), D2D1::Point2F(W - 20.0f, stageBottom + 40.0f), brBorder_, 1.0f);
 
     float ly = stageBottom + 46.0f;
-    const size_t startLog = snap_.logs.size() > 5 ? snap_.logs.size() - 5 : 0;
-    for (size_t i = startLog; i < snap_.logs.size() && ly + 17.0f < H - 14.0f; ++i) {
-        DrawTextStr(ToWide(snap_.logs[i]), D2D1::RectF(logLeft, ly, W - 20.0f, ly + 17.0f), fmtMonoSmall_, brMuted_);
+    for (size_t i = 0; i < wLogs_.size() && ly + 17.0f < H - 14.0f; ++i) {
+        DrawTextStr(wLogs_[i], D2D1::RectF(logLeft, ly, W - 20.0f, ly + 17.0f), fmtMonoSmall_, brMuted_);
         ly += 17.0f;
     }
 
@@ -1824,9 +1991,10 @@ void ModernConsoleWindow::RenderEmergencyProtocolOverlay(float W, float H) {
     DrawTextStr(badge, badgeR, fmtMonoSmall_, brText_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
     // Reason + Telemetry strip
-    const std::wstring reasonW = snap_.emergencyReason.empty()
-        ? L"CRITICAL THERMAL / HARDWARE EVENT DETECTED"
-        : ToWide(snap_.emergencyReason);
+    static const std::wstring kDefaultEmergencyReason = L"CRITICAL THERMAL / HARDWARE EVENT DETECTED";
+    const std::wstring& reasonW = wEmergencyReason_.empty()
+        ? kDefaultEmergencyReason
+        : wEmergencyReason_;
     DrawTextStr(reasonW, D2D1::RectF(x0 + 20.0f, y0 + 44.0f, x0 + boxW - 20.0f, y0 + 66.0f),
                 fmtUiBold_, brYellow_);
 
@@ -1845,7 +2013,7 @@ void ModernConsoleWindow::RenderEmergencyProtocolOverlay(float W, float H) {
 
     const float viewH = logBox.bottom - logBox.top - 8.0f;
     const float rowH = 18.0f;
-    const size_t nLines = snap_.emergencyLog.size();
+    const size_t nLines = wEmergencyLogs_.size();
     rt_->PushAxisAlignedClip(D2D1::RectF(logBox.left + 4.0f, logBox.top + 4.0f, logBox.right - 4.0f, logBox.bottom - 4.0f),
                              D2D1_ANTIALIAS_MODE_ALIASED);
     if (nLines > 0) {
@@ -1858,7 +2026,7 @@ void ModernConsoleWindow::RenderEmergencyProtocolOverlay(float W, float H) {
                 const float ly = baseY + static_cast<float>(i) * rowH;
                 if (ly + rowH < logBox.top || ly > logBox.bottom) continue;
                 const bool isLatest = (i + 1 == nLines);
-                DrawTextStr(ToWide(snap_.emergencyLog[i]),
+                DrawTextStr(wEmergencyLogs_[i],
                             D2D1::RectF(logBox.left + 8.0f, ly, logBox.right - 8.0f, ly + rowH),
                             fmtMonoSmall_, isLatest ? brCrimson_ : brText_);
             }
@@ -2101,6 +2269,26 @@ void ModernConsoleWindow::TriggerHitAction(const HitRect& h) {
     } else if (h.action == "cycle_prio" && callbacks_.onSetProcessPriority) {
         const int nextPrio = (cfg_.processPriority + 1) % 6;
         callbacks_.onSetProcessPriority(nextPrio);
+    } else if (h.action == "ec_report" && callbacks_.onEcReport) {
+        callbacks_.onEcReport();
+    } else if (h.action == "take_control" && callbacks_.onTakeOwnership) {
+        callbacks_.onTakeOwnership();
+    } else if (h.action == "toggle_autostart" && callbacks_.onToggleAutoStart) {
+        callbacks_.onToggleAutoStart();
+    } else if (h.action == "run_wizard" && callbacks_.onRunWizard) {
+        callbacks_.onRunWizard();
+    } else if (h.action == "check_updates" && callbacks_.onCheckUpdates) {
+        callbacks_.onCheckUpdates();
+    } else if (h.action == "start_calib" && callbacks_.onStartCalibration) {
+        callbacks_.onStartCalibration();
+    } else if (h.action == "toggle_smooth" && callbacks_.onToggleSmoothing) {
+        callbacks_.onToggleSmoothing();
+    } else if (h.action == "toggle_quiet" && callbacks_.onToggleQuietTimer) {
+        callbacks_.onToggleQuietTimer(snap_.quietTimerRemainingSec > 0 ? 0 : h.arg1);
+    } else if (h.action == "toggle_zoom") {
+        historyZoom30m_ = !historyZoom30m_;
+        hoverSparklineIdx_ = -1;
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
 
@@ -2187,12 +2375,13 @@ void ModernConsoleWindow::OnPointerMove(float x, float y) {
 
     const bool modalOpen = IsEmergencyModalOpen();
     int nextSparkHover = -1;
-    if (!modalOpen && !snap_.tempHistory.empty() &&
+    const auto& activeTemps = (historyZoom30m_ && !snap_.longTempHistory.empty()) ? snap_.longTempHistory : snap_.tempHistory;
+    if (!modalOpen && activeTemps.size() >= 2 &&
         x >= sparklineRect_.left && x <= sparklineRect_.right &&
         y >= sparklineRect_.top && y <= sparklineRect_.bottom) {
         const float norm = std::clamp((x - sparklineRect_.left) / std::max(1.0f, sparklineRect_.right - sparklineRect_.left), 0.0f, 1.0f);
-        const int idx = static_cast<int>(std::round(norm * 59.0f));
-        if (idx >= 0 && static_cast<size_t>(idx) < snap_.tempHistory.size()) {
+        const int idx = static_cast<int>(std::round(norm * static_cast<float>(activeTemps.size() - 1)));
+        if (idx >= 0 && static_cast<size_t>(idx) < activeTemps.size()) {
             nextSparkHover = idx;
         }
     }
