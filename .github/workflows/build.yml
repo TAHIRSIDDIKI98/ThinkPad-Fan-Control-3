@@ -16,7 +16,7 @@ jobs:
     name: Build & Test (Windows x64 /MT C++26)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configure CMake (x64-release)
         run: cmake --preset x64-release
@@ -77,7 +77,7 @@ jobs:
     # MSVC 14.52 toolchain the arm64-release preset needs.
     runs-on: windows-11-vs2026-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configure CMake (arm64-release)
         run: cmake --preset arm64-release
@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v4
         with:
