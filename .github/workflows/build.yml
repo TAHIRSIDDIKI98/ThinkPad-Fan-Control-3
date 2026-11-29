@@ -75,6 +75,9 @@ jobs:
     name: Build (Windows ARM64 /MT C++26)
     # The plain windows-11-arm image ships no Visual Studio; the vs2026 variant has the
     # MSVC 14.52 toolchain the arm64-release preset needs.
+    # ARM64 runners are scarce and slow, so keep them for pushes, tags and manual runs;
+    # pull requests (including Dependabot) are covered by the x64 job.
+    if: github.event_name != 'pull_request'
     runs-on: windows-11-vs2026-arm
     steps:
       - uses: actions/checkout@v4
