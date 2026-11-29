@@ -179,7 +179,7 @@ std::string BuildIssueUrl(const EcReportInput& in, const std::string& reportText
                    "Model: " + model + " [" + in.modelId + "]\nLayout verdict: " + layout;
     }
 
-    return "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues/new?title=" +
+    return "https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues/new?title=" +
            PercentEncode(title) + "&body=" + PercentEncode(bodyText);
 }
 
@@ -215,7 +215,7 @@ std::string BuildIssueUrl(const std::string& reportText) {
                    modelName + "\nLayout verdict: " + layout;
     }
 
-    return "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues/new?title=" +
+    return "https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues/new?title=" +
            PercentEncode(title) + "&body=" + PercentEncode(bodyText);
 }
 

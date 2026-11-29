@@ -424,7 +424,7 @@ Redaction: keep the first 4 characters of SKU/serial, replace the rest with `*`;
 user name, machine name, or file paths.
 
 `BuildIssueUrl`: percent-encode everything except `A–Z a–z 0–9 - _ . ~`; target
-`https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues/new?title=…&body=…`; title
+`https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues/new?title=…&body=…`; title
 `EC report: <modelName> (<layout>)`. Keep the body under 6 000 characters — if longer, attach
 the file instead and put "report attached" in the body.
 
@@ -642,7 +642,7 @@ stopping the owner lets the other take over without a restart.
 
 Files: `src/core/HttpClient.*` (WinHTTP, `winhttp.lib`), `src/core/UpdateCheck.*`.
 
-- `FetchLatestRelease()` → GET `https://api.github.com/repos/TAHIRSIDDIKI98/TPFanCtrl3/releases/latest`
+- `FetchLatestRelease()` → GET `https://api.github.com/repos/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/latest`
   with `User-Agent: TPFanCtrl3/<version>`; timeout 8 s; no cookies, no identifiers.
 - Parse `tag_name`, `body`, and assets: prefer `TPFanCtrl3-<v>-setup.exe`, fall back to the
   zip. Parse `SHA256SUMS.txt` asset if present.

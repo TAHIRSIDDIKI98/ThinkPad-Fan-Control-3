@@ -43,11 +43,11 @@ PackageVersion: 3.1.0
 PackageLocale: en-US
 Publisher: TAHIR SIDDIQUE
 PublisherUrl: https://github.com/TAHIRSIDDIKI98
-PublisherSupportUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues
+PublisherSupportUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues
 PackageName: TPFanCtrl3
-PackageUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3
+PackageUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3
 License: Unlicense
-LicenseUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/blob/main/LICENSE
+LicenseUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/blob/main/LICENSE
 ShortDescription: Fan control and thermal console for 2020-2026 ThinkPads.
 Description: >-
   Native C++26 fan controller for Lenovo ThinkPads with per-model EC profiles, smart and
@@ -60,7 +60,7 @@ Tags:
   - lenovo
   - thermal
   - hardware
-ReleaseNotesUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/tag/3.1.0
+ReleaseNotesUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/tag/3.1.0
 ManifestType: defaultLocale
 ManifestVersion: 1.10.0
 ```
@@ -80,13 +80,13 @@ InstallModes:
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe
+    InstallerUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe
     InstallerSha256: <SHA256 of the signed x64 installer>
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
       SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /SP-
   - Architecture: arm64
-    InstallerUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
+    InstallerUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
     InstallerSha256: <SHA256 of the signed arm64 installer>
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
@@ -109,8 +109,8 @@ Notes:
 
 ```powershell
 winget install wingetcreate
-wingetcreate new https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe `
-                          https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
+wingetcreate new https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe `
+                          https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
 winget validate .\manifests\t\TAHIRSIDDIKI98\TPFanCtrl3\3.1.0
 winget install --manifest .\manifests\t\TAHIRSIDDIKI98\TPFanCtrl3\3.1.0
 ```

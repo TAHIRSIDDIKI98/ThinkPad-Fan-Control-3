@@ -3,11 +3,11 @@ PackageVersion: 3.1.0
 PackageLocale: en-US
 Publisher: TAHIR SIDDIQUE
 PublisherUrl: https://github.com/TAHIRSIDDIKI98
-PublisherSupportUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues
+PublisherSupportUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues
 PackageName: TPFanCtrl3
-PackageUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3
+PackageUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3
 License: Unlicense
-LicenseUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/blob/main/LICENSE
+LicenseUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/blob/main/LICENSE
 ShortDescription: Fan control and thermal console for 2020-2026 ThinkPads.
 Description: >-
   Native C++26 fan controller for Lenovo ThinkPads with per-model EC profiles, smart and
@@ -20,6 +20,6 @@ Tags:
   - lenovo
   - thermal
   - hardware
-ReleaseNotesUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/tag/3.1.0
+ReleaseNotesUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/tag/3.1.0
 ManifestType: defaultLocale
 ManifestVersion: 1.10.0

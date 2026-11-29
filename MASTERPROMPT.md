@@ -9,7 +9,7 @@
 ## 1. Copy-Paste Handover Prompt for Your Windows 11 AI Assistant
 
 ```text
-You are taking over final Windows 11 build, verification, and real-hardware testing of the C++26 repository `TPFanCtrl3` (https://github.com/TAHIRSIDDIKI98/TPFanCtrl3) on a REAL Windows 11 ThinkPad T14 Gen 1 laptop.
+You are taking over final Windows 11 build, verification, and real-hardware testing of the C++26 repository `TPFanCtrl3` (https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3) on a REAL Windows 11 ThinkPad T14 Gen 1 laptop.
 
 ======================================================================
 STEP 0 — MANDATORY READING (DO THIS BEFORE TOUCHING ANY FILE OR RUNNING ANY BUILD)

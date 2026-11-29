@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question / share your setup
+    url: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/discussions
+    about: Setup help, model questions and tuning advice live in Discussions.
+  - name: Download the latest release
+    url: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/latest
+    about: Installers, portable builds, ARM64 and SHA256SUMS.txt.
+  - name: Report a security issue (private)
+    url: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/security/advisories/new
+    about: Please do not open a public issue for anything touching EC writes, IPC or the updater.
+  - name: Read the documentation
+    url: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3#readme
+    about: Install steps, supported models, safety model and the FAQ.

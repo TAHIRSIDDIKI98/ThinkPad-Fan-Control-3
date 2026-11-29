@@ -1465,7 +1465,7 @@ void TestEcDiagnosticsAndNonStandardLayout() {
     assert(report.contains(" FF"));
 
     const std::string url = BuildIssueUrl(in, report);
-    assert(url.starts_with("https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues/new?title="));
+    assert(url.starts_with("https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues/new?title="));
     assert(url.size() < 9000);
     assert(!url.contains(' '));
 
@@ -1506,7 +1506,7 @@ void TestUpdateCheckAndFixtureParsing() {
     // Multi-arch asset selection: picks x64 on x64 and arm64 on ARM64 regardless of JSON order
     const std::string dualArchJson = R"({
       "tag_name": "v3.1.0",
-      "html_url": "https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/tag/v3.1.0",
+      "html_url": "https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/tag/v3.1.0",
       "assets": [
         {"name": "TPFanCtrl3-3.1.0-setup-arm64.exe", "browser_download_url": "https://example.test/arm64.exe"},
         {"name": "TPFanCtrl3-3.1.0-setup.exe", "browser_download_url": "https://example.test/x64.exe"}

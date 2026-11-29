@@ -10,7 +10,7 @@ When enabled (`CheckForUpdates=1` in `TPFanControl.ini`), the application may ma
 request to:
 
 ```
-https://api.github.com/repos/TAHIRSIDDIKI98/TPFanCtrl3/releases/latest
+https://api.github.com/repos/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/latest
 ```
 
 What that request contains:
@@ -68,4 +68,4 @@ program; the ini and logs are kept unless you remove them or run the uninstaller
 ## 5. Contact
 
 Questions or corrections: open an issue at
-<https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues>.
+<https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues>.

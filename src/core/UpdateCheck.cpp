@@ -314,7 +314,7 @@ bool FetchLatestRelease(
     std::string& outError) {
     const std::string ua = "TPFanCtrl3/" + (currentVersion.empty() ? std::string(kAppVersion) : currentVersion);
     const HttpResponse resp = HttpGetUtf8(
-        "https://api.github.com/repos/TAHIRSIDDIKI98/TPFanCtrl3/releases/latest",
+        "https://api.github.com/repos/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/latest",
         ua,
         8000);
     if (!resp.ok) {

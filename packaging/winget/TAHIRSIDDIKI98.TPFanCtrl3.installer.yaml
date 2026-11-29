@@ -10,13 +10,13 @@ InstallModes:
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe
+    InstallerUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup.exe
     InstallerSha256: <SHA256 of the signed x64 installer>
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
       SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /SP-
   - Architecture: arm64
-    InstallerUrl: https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
+    InstallerUrl: https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/releases/download/3.1.0/TPFanCtrl3-3.1.0-setup-arm64.exe
     InstallerSha256: <SHA256 of the signed arm64 installer>
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-

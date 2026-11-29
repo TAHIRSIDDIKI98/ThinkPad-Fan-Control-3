@@ -1,0 +1,77 @@
+name: EC report / new ThinkPad model
+description: Confirm the fan-control registers on a ThinkPad that is not verified yet
+title: "[EC report] ThinkPad <model> — <EC layout>"
+labels: ["ec-report", "hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for measuring. This is the most useful contribution to the project: each confirmed
+        report turns a read-only profile into a verified one.
+
+        In TPFanCtrl3, open the tray menu and choose **Create EC Report**, then paste the generated
+        `TPFanCtrl3-ECREPORT-*.txt` below. It contains a partial SKU only — no username, hostname or
+        MAC address. Review it and delete any line you do not want public.
+
+  - type: input
+    id: model
+    attributes:
+      label: ThinkPad model and machine type
+      placeholder: ThinkPad T14 Gen 2 (20XK)
+    validations:
+      required: true
+
+  - type: input
+    id: bios
+    attributes:
+      label: BIOS and EC version
+      placeholder: N2XET46W (1.36) / EC 1.16
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows build, CPU and PawnIO version
+      placeholder: Windows 11 24H2 26100.2314, i7-1165G7, PawnIO 2.2.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How did you run it?
+      options:
+        - Read-only telemetry (default, no writes)
+        - Writes enabled for this model (AllowUnverifiedWrites=1)
+    validations:
+      required: true
+
+  - type: textarea
+    id: report
+    attributes:
+      label: EC diagnostic report
+      description: Paste the full contents of TPFanCtrl3-ECREPORT-*.txt
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What did the fan actually do?
+      description: Which levels did you command, what RPM did the tachometer report, and did the EC accept each value?
+      placeholder: |
+        L0 → 0 rpm, L3 → 3050 rpm, L5 → 3900 rpm, MAX 0x40 → 3880 rpm, 0x80 restored on exit.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I reviewed the report and removed anything personal.
+          required: true
+        - label: I understand this model will stay read-only until the report is confirmed.
+          required: true

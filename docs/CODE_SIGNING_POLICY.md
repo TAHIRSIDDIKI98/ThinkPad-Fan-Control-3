@@ -4,7 +4,7 @@ This document describes how TPFanCtrl3 release binaries are built, reviewed and 
 published so that users, and signing providers such as the SignPath Foundation, can verify
 that a signed binary corresponds to this public source tree.
 
-Project: <https://github.com/TAHIRSIDDIKI98/TPFanCtrl3>
+Project: <https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3>
 Maintainer and approver: TAHIR SIDDIQUE (GitHub `TAHIRSIDDIKI98`).
 
 ## What is signed
@@ -67,6 +67,6 @@ certificate is issued to the SignPath Foundation on the project's behalf).
 
 ## Reporting a problem with a signed binary
 
-Open an issue at <https://github.com/TAHIRSIDDIKI98/TPFanCtrl3/issues> with the version, the
+Open an issue at <https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/issues> with the version, the
 SHA-256 of the file, and where it was downloaded from. If a signed binary does not match the
 published hash, treat it as untrusted and do not run it.
