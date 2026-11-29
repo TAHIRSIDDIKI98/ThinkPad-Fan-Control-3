@@ -1,0 +1,24 @@
+{
+  "id": "M0-001",
+  "title": "Reject remote clients on the control pipe",
+  "milestone": "M0",
+  "assignee": "EXECUTOR",
+  "context_files": ["src/win/WinSystemGuards.cpp"],
+  "exact_change": "In ControlPipeServer::ServerThreadProc, add PIPE_REJECT_REMOTE_CLIENTS to the open-mode argument of the CreateNamedPipeW call, so it reads PIPE_ACCESS_DUPLEX | PIPE_REJECT_REMOTE_CLIENTS. Change no other argument, line or function.",
+  "acceptance_criteria": [
+    "The CreateNamedPipeW open-mode argument includes PIPE_REJECT_REMOTE_CLIENTS.",
+    "No other line in the file changes.",
+    "The project builds with zero warnings at /W4.",
+    "The core test suite still passes."
+  ],
+  "verification_commands": [
+    "cmake --build --preset x64-release --config Release",
+    "ctest --test-dir build/x64 -C Release --output-on-failure"
+  ],
+  "rollback": "Revert the single-line change to the CreateNamedPipeW open mode.",
+  "max_files_touched": 1,
+  "depends_on": [],
+  "risk": "medium",
+  "human_gate": false,
+  "notes": "PIPE_REJECT_REMOTE_CLIENTS is a Win32 constant from windows.h; do not define it locally."
+}

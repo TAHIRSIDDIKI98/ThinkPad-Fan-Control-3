@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TAHIRSIDDIKI98/ThinkPad-Fan-Control-3/docs/ai/TASK_CARD.schema.json",
+  "title": "TPFanCtrl3 Task Card",
+  "description": "A single, atomic, verifiable unit of work handed to the EXECUTOR role.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "milestone",
+    "assignee",
+    "context_files",
+    "exact_change",
+    "acceptance_criteria",
+    "verification_commands",
+    "rollback",
+    "max_files_touched",
+    "depends_on"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^M[0-9]+-[0-9]{3}$",
+      "description": "Milestone prefix plus a three-digit sequence, e.g. M0-001."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 120,
+      "description": "Imperative, one behaviour only. If it contains 'and', split the card."
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M[0-9]+$",
+      "description": "Milestone identifier that owns this card."
+    },
+    "assignee": {
+      "type": "string",
+      "enum": ["EXECUTOR", "PLANNER", "DOCS", "HUMAN"],
+      "description": "Which role performs the work. HUMAN means an AI may prepare but not execute."
+    },
+    "context_files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 3 },
+      "description": "The only files the executor may read or edit."
+    },
+    "exact_change": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 2000,
+      "description": "Names the function, constant or line region and what must not change."
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 8 },
+      "description": "Binary, checkable statements. No subjective wording."
+    },
+    "verification_commands": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": { "type": "string", "minLength": 5 },
+      "description": "Copy-pasteable commands whose output shows pass or fail."
+    },
+    "rollback": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 500,
+      "description": "A concrete instruction that one revert satisfies."
+    },
+    "max_files_touched": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "description": "Upper bound on files the diff may contain."
+    },
+    "depends_on": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^M[0-9]+-[0-9]{3}$" },
+      "description": "Cards that must be complete before this one starts."
+    },
+    "risk": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "safety"],
+      "default": "low",
+      "description": "safety means the change touches S1-S8 or EC write paths."
+    },
+    "human_gate": {
+      "type": "boolean",
+      "default": false,
+      "description": "True when a human must verify on hardware or approve before merge."
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional guidance for the executor. Must not contain design decisions."
+    }
+  }
+}
