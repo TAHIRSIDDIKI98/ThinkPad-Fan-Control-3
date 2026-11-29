@@ -97,5 +97,13 @@ endif()
 
 enable_testing()
 add_executable(tpfanctrl3_tests tests/CoreTests.cpp)
+# The safety suites construct DynamicEcPortTransport directly to assert that the
+# uninitialised transport refuses RestoreBiosControl/DumpEcRange, so the HAL unit must be
+# linked into the test binary too (it is Windows-only, like the transport itself).
+if(WIN32)
+    target_sources(tpfanctrl3_tests PRIVATE src/hal/DynamicEcPortTransport.cpp)
+    # The transport queries PawnIOLib.dll's file version through the version APIs.
+    target_link_libraries(tpfanctrl3_tests PRIVATE version)
+endif()
 target_link_libraries(tpfanctrl3_tests PRIVATE tpfanctrl3_core)
 add_test(NAME CoreTests COMMAND tpfanctrl3_tests)

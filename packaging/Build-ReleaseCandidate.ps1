@@ -140,6 +140,11 @@ Uninstall:
     if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
         $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     }
+    # winget's default per-user install does not add ISCC.exe to PATH.
+    $isccPerUser = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+    if (-not $iscc -and (Test-Path $isccPerUser)) {
+        $iscc = $isccPerUser
+    }
     $issFile = Join-Path $PSScriptRoot "TPFanCtrl3.iss"
     if ($iscc -and (Test-Path $issFile)) {
         Write-Host "==> Building Inno Setup installer ($Arch)..." -ForegroundColor Cyan

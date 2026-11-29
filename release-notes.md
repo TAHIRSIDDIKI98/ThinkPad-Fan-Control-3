@@ -37,6 +37,28 @@ Self-contained native C++26 ThinkPad fan controller and Direct2D thermal console
 
 - Unsigned CI builds may trigger a Windows Defender SmartScreen warning on first run (*More info → Run anyway*) until SignPath/code-signing credentials are attached to releases. Always compare downloaded files against `SHA256SUMS.txt` (`Get-FileHash .\TPFanCtrl3.exe -Algorithm SHA256`).
 
+### Hardware Verification (this build)
+
+Measured on **ThinkPad T14 Gen 1 `20S0S1MC00`**, BIOS `N2XET46W (1.36)`, Intel Core i7-10510U,
+PawnIO 2.2.0, EC port pair `0x1604/0x1600`, Windows 11 x64:
+
+| Check | Observed |
+|---|---|
+| Transport | PawnIO Direct EC; live `0x2F` readback matched every commanded value |
+| Idle / load CPU | 56–69 °C idle-to-light load, 76 °C during a manual ramp |
+| Smart 1 (Balanced) | `0x2F=0x05` at 70 °C (3861 rpm), `0x2F=0x07` at 76 °C (4291 rpm) |
+| Manual L3 | `0x2F=0x03`, 3059–3080 rpm |
+| Manual L5 | `0x2F=0x05`, 3841–3926 rpm |
+| Manual MAX (0x40) | `0x2F=0x40`, 3875 rpm |
+| BIOS restore on exit | `RestoreBiosControl: fan 0 -> 0x80 OK`, next read `0x2F=0x80` |
+| Watchdog kill test | GUI hard-terminated at L3: BIOS control restored, log `watchdog: heartbeat lost after 5000 ms — restored BIOS control`, no lingering processes |
+| Second instance | Single-instance guard focuses the running tray app; the EC is never contended |
+
+One regression was found and fixed during this verification: the watchdog heartbeat was pulsed only
+once per `Cycle`, so the shipped `Cycle=5` ini beat exactly at the 5 s timeout and the watchdog
+exited, leaving the app read-only. The heartbeat now runs on its own 1 s timer independent of
+`Cycle`, and an exited watchdog is re-armed automatically.
+
 ### Checksums & Hardware Validation Scope
 
 - Full SHA-256 digests are published in `SHA256SUMS.txt` alongside release assets.

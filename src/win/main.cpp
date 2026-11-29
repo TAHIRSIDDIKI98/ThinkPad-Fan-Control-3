@@ -65,6 +65,11 @@ constexpr wchar_t kServiceName[] = L"TPFanCtrl3";
 constexpr UINT_PTR kTimerCycleId = 1;
 constexpr UINT_PTR kTimerIconId = 2;
 constexpr UINT_PTR kTimerReIconId = 3;
+// The watchdog restores BIOS 0x80 after 5 s without a heartbeat, so the pulse must be far
+// more frequent than the user's Cycle setting (a Cycle=5 ini used to beat exactly at the
+// timeout and killed its own watchdog). 1 s also proves the UI message pump is responsive.
+constexpr UINT_PTR kTimerHeartbeatId = 4;
+constexpr UINT kWatchdogHeartbeatIntervalMs = 1000;
 
 const GUID kGuidLidSwitchStateChange = {
     0xba3e0f4d, 0xb817, 0x4094, {0xa2, 0xd1, 0xd5, 0x63, 0x79, 0xe6, 0xa0, 0xf3}
@@ -1023,6 +1028,7 @@ struct AppRuntime {
                  static_cast<UINT>(std::clamp(config.cycleSeconds, 1, 60) * 1000), nullptr);
         SetTimer(msgHostHwnd, kTimerIconId,
                  static_cast<UINT>(std::clamp(config.iconCycleSeconds, 1, 60) * 1000), nullptr);
+        SetTimer(msgHostHwnd, kTimerHeartbeatId, kWatchdogHeartbeatIntervalMs, nullptr);
         if (config.reIcCycleSeconds > 0) {
             SetTimer(msgHostHwnd, kTimerReIconId,
                      static_cast<UINT>(std::clamp(config.reIcCycleSeconds, 10, 86400) * 1000), nullptr);
@@ -1753,6 +1759,17 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == kTimerReIconId) {
                 app->tray.RebuildOnTaskbarRestart();
                 app->tray.Update(app->engine->Snapshot(), app->config, app->model.maxSafeRpm1);
+            } else if (wp == kTimerHeartbeatId) {
+                if (!app->suspended && !app->displayOffStandby) {
+                    if (app->watchdog.IsAlive()) {
+                        app->watchdog.Pulse();
+                    } else {
+                        // Watchdog exited (for example after a startup stall): re-arm it and
+                        // retract write permission until it is alive again (S8).
+                        app->RefreshWatchdogAndSecurityState();
+                        app->engine->SetWatchdogAlive(app->watchdog.IsAlive());
+                    }
+                }
             }
             return 0;
 
